@@ -1,80 +1,119 @@
-import { Menu, Framer, X } from 'lucide-react'; // Optional: for icons (install with `npm i lucide-react`)
-import { Link, useLocation } from 'react-router-dom';
-import { useState, useEffect, useRef } from 'react';
+import { Menu, Framer, X } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
+import { useState, useEffect, useRef } from "react";
+
+const NAV_LINKS = [
+  { to: "/", label: "Home" },
+  { to: "/about", label: "About" },
+  { to: "/contact", label: "Contact" },
+];
 
 const Navbar = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const mobileMenuRef = useRef(null);
   const location = useLocation();
 
-  const openMenu = () => {
-    setMenuOpen(true);
-  };
+  const closeMenu = () => setMenuOpen(false);
 
-  const closeMenu = () => {
-    setMenuOpen(false);
-  };
-
-  const handleClickOutside = (e) => {
-    if (mobileMenuRef.current && !mobileMenuRef.current.contains(e?.target)) {
-      closeMenu();
-    }
-  };
-
-  // Add event listener for clicks outside when menu is open
   useEffect(() => {
-    if (menuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    } else {
-      document.removeEventListener('mousedown', handleClickOutside);
-    }
+    closeMenu();
+  }, [location.pathname]);
 
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e?.target)) {
+        closeMenu();
+      }
     };
+    if (menuOpen) document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [menuOpen]);
 
   return (
-    <nav className="w-full bg-white/90 backdrop-blur-md border-b border-neutral-200 sticky top-0 z-50">
+    <nav className="w-full bg-white/90 backdrop-blur-md border-b border-gray-200/80 sticky top-0 z-50">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-16">
-          <div className="flex items-center space-x-2">
-            <div className="w-10 h-10 bg-gradient-to-br text-gray-800 from-primary-500 to-primary-700 rounded-lg flex items-center justify-center">
-              <Framer />
-            </div>
-            <span className="text-2xl font-bold text-gray-800">Startup Stn</span>
-          </div>
+          <Link to="/" className="flex items-center gap-2.5">
+            <span className="w-9 h-9 bg-gradient-to-br from-pink-600 to-violet-600 text-white rounded-xl flex items-center justify-center shadow-sm">
+              <Framer className="w-5 h-5" />
+            </span>
+            <span className="text-xl sm:text-2xl font-extrabold text-gray-900 tracking-tight">
+              Startup Stn.
+            </span>
+          </Link>
 
           {/* Desktop Menu */}
-          <div className="hidden md:flex items-center space-x-6">
-            <Link to="/" className="text-gray-700 hover:text-gray-400 font-medium transition-colors duration-200">Home</Link>
-            <Link to="/about" className="text-gray-700 hover:text-gray-400 font-medium transition-colors duration-200">About</Link>
-            <Link to="/contact" className="text-gray-700 hover:text-gray-400 font-medium transition-colors duration-200">Contact</Link>
-            <Link to="/login" className="text-pink-500 px-2 py-2 rounded-md font-medium transition-all">Login</Link>
+          <div className="hidden md:flex items-center gap-6">
+            {NAV_LINKS.map((link) => {
+              const active = location.pathname === link.to;
+              return (
+                <Link
+                  key={link.to}
+                  to={link.to}
+                  className={`text-sm font-semibold transition-colors ${
+                    active ? "text-violet-700" : "text-gray-600 hover:text-gray-900"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+            <Link
+              to="/login"
+              className="text-sm font-semibold text-gray-700 hover:text-pink-600 transition-colors"
+            >
+              Login
+            </Link>
+            <Link
+              to="/signup"
+              className="text-sm font-semibold bg-gradient-to-r from-pink-600 to-violet-600 text-white px-4 py-2 rounded-full shadow-sm hover:opacity-95 transition"
+            >
+              Get Started
+            </Link>
           </div>
 
           {/* Mobile Menu */}
-          <div className="md:hidden">
+          <div className="md:hidden relative" ref={mobileMenuRef}>
             <button
-              onClick={openMenu}
-              className="text-gray-700 p-2"
-              aria-label="Open Menu"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              className="text-gray-700 p-2 rounded-lg hover:bg-gray-100 transition"
+              aria-label="Toggle Menu"
             >
-              <Menu className="w-6 h-6" />
+              {menuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
 
             {menuOpen && (
-              <div ref={mobileMenuRef} className="absolute top-16 right-0 w-48 bg-white rounded-lg shadow-xl z-50">
-                <div className="flex justify-end p-2 absolute right-0">
-                  <button onClick={closeMenu} className="text-gray-700">
-                    <X />
-                  </button>
-                </div>
-                <div className="flex flex-col space-y-2 p-4">
-                  <Link to="/" onClick={closeMenu} className="text-gray-700 hover:text-pink-700">Home</Link>
-                  <Link to="/about" onClick={closeMenu} className="text-gray-700 hover:text-pink-700">About</Link>
-                  <Link to="/contact" onClick={closeMenu} className="text-gray-700 hover:text-pink-700">Contact</Link>
-                  <Link to="/login" onClick={closeMenu} className="text-pink-500">Login</Link>
+              <div className="absolute top-14 right-0 w-52 bg-white rounded-2xl shadow-xl border border-gray-100 p-3 z-50 fade-in">
+                <div className="flex flex-col space-y-1">
+                  {NAV_LINKS.map((link) => (
+                    <Link
+                      key={link.to}
+                      to={link.to}
+                      onClick={closeMenu}
+                      className={`px-3 py-2 rounded-lg text-sm font-medium transition ${
+                        location.pathname === link.to
+                          ? "bg-violet-50 text-violet-700"
+                          : "text-gray-700 hover:bg-gray-50"
+                      }`}
+                    >
+                      {link.label}
+                    </Link>
+                  ))}
+                  <hr className="my-1 border-gray-100" />
+                  <Link
+                    to="/login"
+                    onClick={closeMenu}
+                    className="px-3 py-2 rounded-lg text-sm font-medium text-pink-600 hover:bg-pink-50"
+                  >
+                    Login
+                  </Link>
+                  <Link
+                    to="/signup"
+                    onClick={closeMenu}
+                    className="px-3 py-2 rounded-lg text-sm font-semibold text-center bg-gradient-to-r from-pink-600 to-violet-600 text-white"
+                  >
+                    Get Started
+                  </Link>
                 </div>
               </div>
             )}

@@ -23,12 +23,14 @@ import { UserProvider } from '../pages/UserContext.jsx'
 import InvestorAnalytics from '../pages/InvestorAnalytics.jsx';
 import FounderAnalytics from '../pages/FounderAnalytics.jsx'
 import Documents from '../pages/Documents.jsx'
+import BackendWakeBanner from '../components/BackendWakeBanner.jsx';
 
 function App() {
 
   return (
        <>
           <ToastContainer position="top-right" />
+          <BackendWakeBanner />
           <Routes>
           <Route path="/" element={<HomeLayout />}>
                       <Route path="" element={<LandingPage />} />

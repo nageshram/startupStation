@@ -156,11 +156,12 @@ export const addRole = async (req, res) => {
 
     team.roles.push({ roleName, assignedTo: null });
     await team.save();
+    const addedRole = team.roles[team.roles.length - 1];
 
     startup.openedRoles.push(roleName);
     await startup.save();
 
-    res.status(200).json({ message: 'Role added to team and openedRoles.' });
+    res.status(200).json({ message: 'Role added to team and openedRoles.', role: addedRole });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -194,22 +195,22 @@ export const removeRole = async (req, res) => {
     }
 
     // update devprofile teamId to un assign the role
-    if (team.roles.some(role => role._id.toString() === roleId.toString() && role.assignedTo !== null)) {
-      
-      await DevProfile.findByIdAndUpdate(role._id, { $unset: { teamId: null } }).catch(err => {
+    if (role.assignedTo) {
+      await DevProfile.findOneAndUpdate(
+        { user: role.assignedTo },
+        { $unset: { teamId: '' }, $set: { status: null } }
+      ).catch(err => {
         console.error('Error unassigning role from DevProfile:', err);
       });
-
     }
     // Remove role from team
-    team.roles = team.roles.filter(role => role._id.toString() !== roleId.toString());
+    team.roles = team.roles.filter(r => r._id.toString() !== roleId.toString());
     await team.save();
     // Remove role from openedRoles
-    const updateRoleList = await Startup.updateOne(
-      { _id: startupId},{ $pull:{openedRoles:role.rolename}});
-    
-    //startup.openedRoles = startup.openedRoles.filter(role => role !== role.roleName);
-    await startup.save();
+    await Startup.updateOne(
+      { _id: startupId },
+      { $pull: { openedRoles: role.roleName } }
+    );
 
     res.status(200).json({ message: 'Role removed from team and openedRoles.' });
   } catch (err) {
@@ -229,12 +230,15 @@ export const unAssignRole = async (req, res) => {
     }
 
     // Unassign the role from the user
-    if (role.assignedTo && role.assignedTo) {
-      await DevProfile.findByIdAndUpdate(role.assignedTo, { $unset: { teamId: null } });
+    if (role.assignedTo) {
+      await DevProfile.findOneAndUpdate(
+        { user: role.assignedTo },
+        { $unset: { teamId: '' }, $set: { status: null } }
+      );
       role.assignedTo = null;
       await team.save();
-  // add the role back to openedRoles
-      startup.openedRoles.push(role.roleName);    
+      // add the role back to openedRoles
+      startup.openedRoles.push(role.roleName);
       await startup.save();
       
       res.status(200).json({ message: 'Role unassigned successfully.' });

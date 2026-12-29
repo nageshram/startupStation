@@ -1,14 +1,105 @@
-
 @import "tailwindcss";
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
 
-.login1{
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-    background-image: url('./assets/5153829.jpg');
-    background-repeat: no-repeat;
-    background-size:cover;
-    background-clip: content-box;
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #f8fafc;
+    color: #1f2937;
+  }
+}
 
+/* Redesigned Login & Auth Background: atmospheric mesh gradient with subtle grid overlay */
+.login,
+.login1 {
+  position: relative;
+  min-height: 100vh;
+  background-color: #0f0a1f;
+  background-image:
+    radial-gradient(at 15% 20%, rgba(168, 85, 247, 0.42) 0px, transparent 50%),
+    radial-gradient(at 85% 15%, rgba(236, 72, 153, 0.35) 0px, transparent 48%),
+    radial-gradient(at 80% 85%, rgba(59, 130, 246, 0.32) 0px, transparent 52%),
+    radial-gradient(at 20% 85%, rgba(124, 58, 237, 0.36) 0px, transparent 50%),
+    linear-gradient(135deg, #0f0a1f 0%, #1a1033 45%, #12152e 100%);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  overflow-x: hidden;
+}
+
+.login::before,
+.login1::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse at center, black 35%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse at center, black 35%, transparent 80%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Smooth shimmering skeleton loader */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    #f1f5f9 0%,
+    #e2e8f0 45%,
+    #f1f5f9 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+/* Gentle fade-in for state swaps without jarring flicker */
+@keyframes smoothFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fade-in {
+  animation: smoothFadeIn 0.25s ease-out both;
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }

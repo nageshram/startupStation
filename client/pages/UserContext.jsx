@@ -1,27 +1,42 @@
-import { authFetch } from '../utils/authFetch'
-import { createContext, useContext, useEffect, useState } from 'react';
-//import { toast } from 'react-toastify'
+import { createContext, useCallback, useContext } from 'react';
+import { useCachedQuery } from '../utils/dataCache';
 
-const UserContext = createContext();
+const UserContext = createContext({
+  user: null,
+  setUser: () => {},
+  refreshUser: async () => {},
+  isInitialLoading: true,
+});
 
 export const UserProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
+  const {
+    data: user,
+    isInitialLoading,
+    isValidating,
+    mutate,
+    refetch,
+  } = useCachedQuery('user:me', '/api/users', {
+    ttl: 2 * 60 * 1000,
+    initialData: null,
+  });
 
-  const fetchUser = async ()=>{
-    await authFetch("/api/users", { method: "GET" })
-          .then((res) => res.json())
-          .then(setUser)
-          .catch(() => console.log("Failed to load user"));
-  }
-
-  useEffect(()=>{
-      fetchUser();
-      
-  },[]);
-
+  const setUser = useCallback(
+    (next) => {
+      mutate(next);
+    },
+    [mutate]
+  );
 
   return (
-    <UserContext.Provider value={{ user, setUser, refreshUser:fetchUser }}>
+    <UserContext.Provider
+      value={{
+        user: user || null,
+        setUser,
+        refreshUser: refetch,
+        isInitialLoading,
+        isValidating,
+      }}
+    >
       {children}
     </UserContext.Provider>
   );

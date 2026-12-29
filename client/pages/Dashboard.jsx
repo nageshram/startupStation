@@ -1,42 +1,43 @@
 import { useEffect, useState } from "react";
 import notificationSocket from "../utils/socket.js";
-import { authFetch } from "../utils/authFetch.js";
+import { useCachedQuery } from "../utils/dataCache.js";
 import Navbar1 from "../components/Navbar1.jsx";
 import Sidebar from "../components/Sidebar.jsx";
 import { Outlet, useLocation } from "react-router-dom";
-import { useUser } from './UserContext.jsx'
+import { useUser } from "./UserContext.jsx";
+import { X } from "lucide-react";
 
 const Dashboard = () => {
-  const [notifications, setNotifications] = useState([]);
   const [errors, setErrors] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { user } = useUser();
   const location = useLocation();
-  
-   
-  useEffect(() => {
-   if(!user) return;
-    authFetch("/api/notifications", { method: "GET" })
-      .then((res) => res.json())
-      .then(setNotifications)
-      .catch(() => setErrors("Failed to fetch notifications"));
-  }, []);
-  
-  
-  useEffect(() => {
-    
-    if (user?._id) {
-      notificationSocket.emit("join-user", user._id);
 
-      notificationSocket.on("new-notification", (notification) => {
-        setNotifications((prev) => [notification, ...prev]);
-      });
+  const {
+    data: notifications = [],
+    mutate: setNotifications,
+  } = useCachedQuery("notifications:me", "/api/notifications", {
+    enabled: Boolean(user),
+    ttl: 30 * 1000,
+    initialData: [],
+  });
 
-      return () => {
-        notificationSocket.off("new-notification");
-      };
-    }
-  }, [user?._id]);
+  useEffect(() => {
+    if (!user?._id) return;
+    notificationSocket.emit("join-user", user._id);
+
+    const handleNotification = (notification) => {
+      setNotifications((prev) => [
+        notification,
+        ...(Array.isArray(prev) ? prev : []),
+      ]);
+    };
+
+    notificationSocket.on("new-notification", handleNotification);
+    return () => {
+      notificationSocket.off("new-notification", handleNotification);
+    };
+  }, [user?._id, setNotifications]);
 
   useEffect(() => {
     setSidebarOpen(false);
@@ -51,53 +52,66 @@ const Dashboard = () => {
   }, []);
 
   return (
-    <section className="min-h-screen bg-gray-100 flex flex-col">
-      {/* Navbar */}
+    <section className="min-h-screen bg-slate-50 flex flex-col font-sans">
       <Navbar1
         user={user}
         setErrors={setErrors}
-        notifications={notifications}
+        notifications={Array.isArray(notifications) ? notifications : []}
         setNotifications={setNotifications}
-        toggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+        toggleSidebar={() => setSidebarOpen((prev) => !prev)}
       />
 
-      <div className="main-box flex flex-row">
+      {errors && (
+        <div className="mx-4 mt-3 px-4 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center justify-between">
+          <span>{errors}</span>
+          <button
+            onClick={() => setErrors("")}
+            className="font-bold cursor-pointer"
+          >
+            &times;
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-1 min-h-0 relative">
         {/* Sidebar */}
         <div
-          className={`
-            fixed top left h-screen w-64 shadow-md z-50 max-sm:top-0 
-            transform transition-transform duration-300 ease-in-out
+          className={`fixed inset-y-0 left-0 w-64 z-50 transform transition-transform duration-300 ease-in-out
             ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}
-            sm:translate-x-0 sm:relative sm:h-screen sm:w-64 max-sm:bg-gray-800
-          `}
+            sm:translate-x-0 sm:sticky sm:top-[57px] sm:h-[calc(100vh-57px)] sm:w-64 sm:shrink-0
+            max-sm:bg-slate-900 flex flex-col`}
         >
           {/* Close Button (mobile only) */}
-          <div className="sm:hidden flex justify-between items-center p-5 border-b-2 border-gray-500">
-            <span className="font-semibold text-xl text-gray-50">Startup Stn.</span>
+          <div className="sm:hidden flex justify-between items-center px-5 py-4 border-b border-slate-700">
+            <span className="font-bold text-lg text-white">Startup Stn.</span>
             <button
               onClick={() => setSidebarOpen(false)}
-              className="text-gray-100 hover:text-pink-500 text-xl"
+              className="text-slate-300 hover:text-white p-1 rounded-lg cursor-pointer"
               aria-label="Close sidebar"
             >
-              &times;
+              <X className="w-5 h-5" />
             </button>
           </div>
 
-          <Sidebar user={user} />
+          <div className="flex-1 overflow-y-auto">
+            <Sidebar user={user} />
+          </div>
         </div>
 
-        {/* Overlay for mobile */}
+        {/* Mobile Overlay */}
         {sidebarOpen && (
           <div
             onClick={() => setSidebarOpen(false)}
-            className="fixed inset-0 bg-gray-200 bg-opacity-100 z-40 sm:hidden"
+            className="fixed inset-0 bg-black/40 backdrop-blur-[1px] z-40 sm:hidden transition-opacity"
           />
         )}
 
         {/* Main Content */}
-        <div className="main-content w-full h-full flex ml-0 sm:ml-5 overflow-y-auto md:h-screen p-4">
-          <Outlet />
-        </div>
+        <main className="flex-1 min-w-0 p-3 sm:p-5 lg:p-6 overflow-x-hidden">
+          <div className="max-w-6xl mx-auto w-full fade-in">
+            <Outlet />
+          </div>
+        </main>
       </div>
     </section>
   );

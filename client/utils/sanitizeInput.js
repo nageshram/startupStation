@@ -1,17 +1,21 @@
-export function sanitizeInput(input)
-{
-    if(typeof input != "string") return input;
+export function sanitizeInput(input) {
+  if (typeof input !== 'string') return input;
 
-    const disallowedChars = /["':;?]/g;
-    let sanitized = input.replace(disallowedChars, "");
+  // Preserve valid http(s) URLs so ImageKit URLs and portfolio links are never corrupted
+  if (/^https?:\/\//i.test(input.trim())) {
+    return input.trim().replace(/[<>"]/g, '');
+  }
 
-    sanitized = sanitized.replace(/&/g,"")
-    .replace(/</g,"")
-    .replace(/>/g,"")
-    .replace(/\//g,"");
+  const disallowedChars = /["':;?]/g;
+  let sanitized = input.replace(disallowedChars, '');
 
-    sanitized = sanitized.replace(/script/gi, "");
+  sanitized = sanitized
+    .replace(/&/g, '')
+    .replace(/</g, '')
+    .replace(/>/g, '')
+    .replace(/\//g, '');
 
-    return sanitized;
-    
+  sanitized = sanitized.replace(/script/gi, '');
+
+  return sanitized;
 }

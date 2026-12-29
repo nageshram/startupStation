@@ -1,443 +1,510 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { authFetch } from '../utils/authFetch';
-import { MessageCircle, MessageSquare } from 'lucide-react'
+import { useCachedQuery, invalidateCache } from '../utils/dataCache';
+import { MessageSquare, Search, X } from 'lucide-react';
 import { toast } from 'react-toastify';
 import { sanitizeInput } from '../utils/sanitizeInput';
-const BASE_URL = import.meta.env.VITE_API_URL
+import SmartImage from './SmartImage';
+import { StartupCardSkeleton } from './Skeletons';
 
 const StartupFeed = ({ user, setErrors, setActiveChatUser, setDrawer }) => {
-  const [feed, setFeed] = useState([]);
+  const {
+    data: feed = [],
+    isInitialLoading,
+  } = useCachedQuery('startups:feed', '/api/startup/', {
+    ttl: 90 * 1000,
+    initialData: [],
+  });
+
   const [searchTerm, setSearchTerm] = useState('');
-  const [results, setResults] = useState(null); // null means no search, object means search active
-  const [activeTab, setActiveTab] = useState(''); // 'startups' | 'devs' | 'Investors'
+  const [results, setResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [activeTab, setActiveTab] = useState('');
   const [selectedRoles, setSelectedRoles] = useState({});
   const [remarks, setRemarks] = useState({});
+  const [busyId, setBusyId] = useState(null);
 
-  useEffect(() => {
-    authFetch('/api/startup/', { 
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' }
-       })
-      .then((res) => res.json())
-      .then(setFeed)
-      .catch(() => setErrors('Failed to load feed'));
-  }, []);
-  if(!user) return;
+  const visibleFeed = useMemo(() => {
+    if (!Array.isArray(feed) || !user) return [];
+    return [...feed]
+      .reverse()
+      .filter(
+        (startup) =>
+          !(
+            user.designation === 'Founder' &&
+            startup.founderId?.username === user.username
+          )
+      );
+  }, [feed, user]);
 
-  // Handle search
+  if (!user) return null;
+
+  const openChat = (targetUser) => {
+    setActiveChatUser?.(targetUser);
+    setDrawer?.('messages');
+  };
+
   const handleSearch = async (e) => {
-    if (e.key === 'Enter') {
-      try {
-        const search = sanitizeInput(searchTerm);
-        const res = await authFetch(`/api/search/${search}`, {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' }
-        });
-        const data = await res.json();
-        setResults(data);
-
-        // Set first non-empty tab as active
-        if (data?.startups && data?.startups.length > 0) setActiveTab('startups');
-        else if (data?.devs && data?.devs.length > 0) setActiveTab('devs');
-        else if (data?.Investors && data?.Investors.length > 0) setActiveTab('Investors');
-        else if (data?.founders && data?.founders.length > 0) setActiveTab('founders');
-        else setActiveTab('');
-      } catch (err) {
-        setErrors('Search failed');
-      }
+    if (e.key !== 'Enter') return;
+    const trimmed = searchTerm.trim();
+    if (!trimmed) {
+      handleClear();
+      return;
     }
-  };
-
-  // Founder proposal function
-  const founderRequest = async ({ receiverId, requestType, startupId, targetRoleId }) => {
     try {
-      const body = { receiverId, requestType, startupId,targetRoleId};
-      console.log(body);
-      const res = await authFetch('/api/requests/founder-req', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const fullResponse = await res.json();
-      if (!res.ok) { toast.info(fullResponse.msg); return;}
+      setSearching(true);
+      const search = encodeURIComponent(sanitizeInput(trimmed));
+      const res = await authFetch(`/api/search/${search}`, { method: 'GET' });
+      const data = await res.json();
+      setResults(data);
 
-      setRemarks({ ...remarks, [startupId]: '' }); // Clear remarks after sending
-;      toast.success('Proposal sent successfully');
-    } catch(err) {
-      toast.error(err.message);
-    }
-  };
-
-
-  const sendInvestRequest = async (startupId, desc) => {
-    try {
-      const description = sanitizeInput(desc);
-      const res = await authFetch('/api/requests/invest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ startupId, description }),
-      });
-      const fullResponse = await res.json();
-      if (!res.ok) { toast.info(fullResponse.msg || 'Failed to send investment request'); return;}
-      setRemarks({ ...remarks, [startupId]: '' }); // Clear remarks after sending
-      toast.success('Investment request sent!');
+      if (data?.startups?.length > 0) setActiveTab('startups');
+      else if (data?.devs?.length > 0) setActiveTab('devs');
+      else if (data?.investors?.length > 0) setActiveTab('investors');
+      else if (data?.founders?.length > 0) setActiveTab('founders');
+      else setActiveTab('');
     } catch {
-      toast.error('Failed to send investment proposal');
+      setErrors?.('Search failed');
+    } finally {
+      setSearching(false);
     }
   };
 
-  const sendJobRequest = async (startupId, desc, targetRoleId) => {
-    try {
-      const description = sanitizeInput(desc);
-      const body = { startupId, description, targetRoleId };
-      const res = await authFetch('/api/requests/job', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const fullResponse = await res.json();
-      if ( res.status == 400 ) { toast.error(fullResponse?.msg); console.log(fullResponse?.msg); return;}
-      setRemarks({ ...remarks, [startupId]: '' }); // Clear remarks after sending
-      toast.success('Job request sent!');
-    } catch {
-      toast.error('Failed to send job request');
-    }
-  };
-
-  // Clear search
   const handleClear = () => {
     setResults(null);
     setActiveTab('');
     setSearchTerm('');
   };
 
-  // --- UI ---
+  const founderRequest = async ({
+    receiverId,
+    requestType,
+    startupId,
+    targetRoleId,
+  }) => {
+    try {
+      setBusyId(receiverId);
+      const res = await authFetch('/api/requests/founder-req', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ receiverId, requestType, startupId, targetRoleId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.info(data.msg || 'Proposal already sent');
+        return;
+      }
+      invalidateCache('requests:me');
+      toast.success('Proposal sent successfully');
+    } catch (err) {
+      toast.error(err.message || 'Failed to send proposal');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const sendInvestRequest = async (startupId, desc) => {
+    try {
+      setBusyId(startupId);
+      const description = sanitizeInput(desc || '');
+      const res = await authFetch('/api/requests/invest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startupId, desc: description, description }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.info(data.msg || 'Failed to send investment request');
+        return;
+      }
+      setRemarks((prev) => ({ ...prev, [startupId]: '' }));
+      invalidateCache('requests:me');
+      toast.success('Investment request sent!');
+    } catch {
+      toast.error('Failed to send investment proposal');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const sendJobRequest = async (startupId, desc, targetRoleId) => {
+    try {
+      setBusyId(startupId);
+      const description = sanitizeInput(desc || '');
+      const res = await authFetch('/api/requests/job', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startupId, desc: description, description, targetRoleId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.msg || 'Failed to send job request');
+        return;
+      }
+      setRemarks((prev) => ({ ...prev, [startupId]: '' }));
+      invalidateCache('requests:me');
+      toast.success('Job request sent!');
+    } catch {
+      toast.error('Failed to send job request');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const getOpenRoles = (startup) =>
+    (startup.teamId?.roles || []).filter(
+      (role) => role && (role.assignedTo === null || role.assignedTo === undefined)
+    );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Search Bar */}
-      <div className="bg-white p-4 rounded shadow flex flex-col gap-2">
-        <div className="flex gap-2">
-          <input
-            type="search"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e?.target?.value)}
-            onKeyDown={handleSearch}
-            className="w-full border  border-gray-300 rounded p-2 focus:outline-pink-500"
-            placeholder="Search for devs, startups, Investors..."
-          />
+      <div className="bg-white p-3.5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={handleSearch}
+              className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 rounded-xl bg-gray-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 transition"
+              placeholder="Search startups, devs, investors... (press Enter)"
+            />
+          </div>
           {results && (
             <button
               onClick={handleClear}
-              className="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300"
+              className="p-2 rounded-xl bg-gray-100 text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+              title="Clear search"
             >
-              Clear
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
 
-        {/* Tabs for search results */}
+        {/* Search Tabs */}
         {results && (
-          <div className="flex gap-2 mt-2">
-            {results?.startups?.length > 0 && (
-              <button
-                className={`px-3 py-1 rounded ${activeTab === 'startups' ? 'bg-pink-600 text-white' : 'bg-gray-100'}`}
-                onClick={() => setActiveTab('startups')}
-              >
-                Startups ({results?.startups.length})
-              </button>
-            )}
-            {results?.devs?.length > 0 && (
-              <button
-                className={`px-3 py-1 rounded ${activeTab === 'devs' ? 'bg-pink-600 text-white' : 'bg-gray-100'}`}
-                onClick={() => setActiveTab('devs')}
-              >
-                Devs ({results?.devs.length})
-              </button>
-            )}
-            {results?.investors?.length > 0 && (
-              <button
-                className={`px-3 py-1 rounded ${activeTab === 'investors' ? 'bg-pink-600 text-white' : 'bg-gray-100'}`}
-                onClick={() => setActiveTab('investors')}
-              >
-                Investors ({results?.investors.length})
-              </button>
-            )}
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'startups', label: 'Startups', list: results.startups },
+              { id: 'devs', label: 'Devs', list: results.devs },
+              { id: 'investors', label: 'Investors', list: results.investors },
+              { id: 'founders', label: 'Founders', list: results.founders },
+            ]
+              .filter((t) => t.list?.length > 0)
+              .map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setActiveTab(t.id)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
+                    activeTab === t.id
+                      ? 'bg-gradient-to-r from-pink-600 to-violet-600 text-white shadow-sm'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  {t.label} ({t.list.length})
+                </button>
+              ))}
 
-            {results.founders?.length > 0 && (
-              <button
-                className={`px-3 py-1 rounded ${activeTab === 'founders' ? 'bg-pink-600 text-white' : 'bg-gray-100'}`}
-                onClick={() => setActiveTab('founders')}
-              >
-                Founders ({results.founders.length})
-              </button>
-            )}
-
-            { results.devs?.length === 0 && results.investors?.length === 0 && results.startups?.length === 0 && results.founders?.length === 0 && (
-              <span className="text-gray-500">No results found</span> 
-            )}
-
+            {!results.devs?.length &&
+              !results.investors?.length &&
+              !results.startups?.length &&
+              !results.founders?.length && (
+                <span className="text-sm text-gray-500">No results found</span>
+              )}
           </div>
         )}
       </div>
 
-      {/* Search Results Rendering */}
-      {results ? (
-        <div>
-          {/* --- Startups Tab --- */}
-          {activeTab === 'startups' && (
-            <div className="space-y-4">
-  {results.startups.map((startup, idx) => (
-    <div
-      key={startup._id}
-      className="bg-white rounded shadow p-4 flex flex-col gap-4 w-full"
-    >
-      {/* Image + Basic Info */}
-      <div className="flex gap-4">
-        <img
-          src={startup.photo ? `${BASE_URL}/api/upload/startup_pics/${startup.photo}` : '/default.jpg'}
-          className="w-20 h-20 rounded object-cover"
-          onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/startup_pics/default_startup.jpg`; }}
-          alt="startup"
-        />
-        <div className="flex-1">
-          <div className="font-bold text-lg">{startup.name}</div>
-          <div className="text-xs text-gray-500">{startup.status}</div>
-          <div className="text-sm text-gray-600">{startup.desc}</div>
-          <div className="my-2">
-            <span className="text-xs font-semibold text-gray-500">Open Roles: </span>
-            <span className="text-xs text-pink-600">{startup.teamId?.roles?.map((role) => (
-              
-              <> { (role.assignedTo === null && role.assignedTo !== undefined ) && (
-              <p key={role._id} value={role._id} className='inline'>
-                {role.roleName},
-              </p>
-              )}
-              </>
-
-            ))}</span>
-          </div>
-          <div className="text-xs text-gray-500 italic">
-            by <span className="text-pink-700 font-medium">@{startup.founderId.username}</span>
-            <MessageSquare className='inline ml-1 text-gray-600 hover:text-gray-400 cursor-pointer'
-              onClick={() => { setActiveChatUser({  
-                username: startup.founderId.username,
-                name: startup.founderId.name,
-                photo: startup.founderId.photo,
-                designation: startup.founderId.designation,
-              }); setDrawer('messages')}    }        
-            />
-
-          </div>
-        </div>
-      </div>
-
-      {/* Dev Controls */}
-      {user.designation === 'Dev' && (
-        <div className="flex flex-col gap-2">
-          <select
-            className="border rounded p-1 text-sm border-gray-300"
-            value={selectedRoles[startup._id] || ''}
-            onChange={e => setSelectedRoles({ ...selectedRoles, [startup._id]: e.target.value })}
-          >
-            <option value="" className='text-gray-300'>Select Role</option>
-            {startup.teamId?.roles?.map((role) => (
-              
-              <> { (role.assignedTo === null && role.assignedTo !== undefined ) && (
-              <option key={role._id} value={role._id}>
-                {role.roleName}
-              </option>
-              )}
-              </>
-
-            ))}
-          </select>
-          <input
-            type="text"
-            className="border border-gray-300 rounded p-1 text-sm"
-            placeholder="Remarks (required)"
-            value={remarks[startup._id] || ''}
-            onChange={e => setRemarks({ ...remarks, [startup._id]: e.target.value })}
-          />
-          <button
-            onClick={() =>
-              sendJobRequest(startup._id, remarks[startup._id], selectedRoles[startup._id])
-            }
-            className="px-3 py-1 bg-pink-600 text-white rounded hover:bg-pink-700"
-            disabled={!selectedRoles[startup._id] || !remarks[startup._id]}
-          >
-            Send Job Request
-          </button>
-        </div>
-      )}
-
-      {/* Investor Controls */}
-      {user.designation === 'Investor' && (
-        <div className="flex flex-col gap-2">
-          <input
-            type="text"
-            className="border border-gray-300 rounded p-1 text-sm"
-            placeholder="Enter your bid (required)"
-            value={remarks[startup._id] || ''}
-            onChange={e => setRemarks({ ...remarks, [startup._id]: e.target.value })}
-          />
-          <button
-            onClick={() => sendInvestRequest(startup._id, remarks[startup._id])}
-            className="px-3 py-1 bg-pink-600 text-white rounded hover:bg-pink-700"
-            disabled={!remarks[startup._id]}
-          >
-            Offer funding
-          </button>
-        </div>
-      )}
-
-      {/* Founder Message Option */}
-      {user.designation === 'Founder' && startup.founderId?.username !== user.username && (
-        <button
-          onClick={() => {
-            setActiveChatUser({
-              username: startup.founderId.username,
-              name: startup.founderId.name,
-              photo: startup.founderId.photo,
-              designation: startup.founderId.designation,
-            }); setDrawer('messages');
-          }
-          }
-          className="px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700"
-        >
-          Message Founder
-        </button>
-      )}
-    </div>
-  ))}
-</div>
-
-          )}
-
-{activeTab === 'founders' && (
-  <div className="space-y-4">
-    {results.founders.map((founder) => (
-      <div key={founder._id} className="bg-white rounded shadow p-4 flex items-center gap-4">
-        <img
-          src={founder.photo ? `${BASE_URL}/api/upload/profile_pics/` + founder.photo : '/default.jpg'}
-          onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/profile_pics/default.jpg`; }}
-          className="w-14 h-14 rounded-full object-cover"
-          alt=""
-        />
-        <div className="flex-1">
-          <div className="font-semibold">{founder.name} <span className="text-xs text-gray-500">@{founder.username}</span></div>
-        </div>
-        <button
-        onClick={() => { setActiveChatUser(founder); setDrawer('messages') }}
-          className="px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700"
-        >
-          Message
-        </button>
-      </div>
-    ))}
-  </div>
-)}
-
-          {/* --- Investors Tab --- */}
-          {activeTab === 'investors' && (
-             <div className="space-y-4">
-              {results.investors.map((inv) => (
-                <div key={inv._id} className="bg-white rounded shadow p-4 flex items-center flex-col gap-4">
-                  <div className="flex flex-row justify-left items-start gap-2">
-                    <div>
-                  <img src={ inv.photo ? `${BASE_URL}/api/upload/profile_pics/` + inv.photo : '/default.jpg'} onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/profile_pics/default.jpg`; }} className="w-14 h-14 rounded-full object-cover" alt="" />
+      {/* Skeleton while searching */}
+      {searching ? (
+        <StartupCardSkeleton count={2} />
+      ) : results ? (
+        <div className="space-y-4 fade-in">
+          {/* Startups Search Tab */}
+          {activeTab === 'startups' &&
+            results.startups.map((startup) => {
+              const openRoles = getOpenRoles(startup);
+              return (
+                <div
+                  key={startup._id}
+                  className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-col gap-4"
+                >
+                  <div className="flex gap-4">
+                    <SmartImage
+                      src={startup.photo}
+                      folder="startup_pics"
+                      transform="w-240,h-240,c-maintain_ratio,f-auto,q-80"
+                      className="w-20 h-20 rounded-xl object-cover"
+                      wrapperClassName="w-20 h-20 rounded-xl shrink-0"
+                      alt={startup.name}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-bold text-gray-900 truncate">
+                          {startup.name}
+                        </h3>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 capitalize shrink-0">
+                          {startup.status}
+                        </span>
                       </div>
-                  <div className="flex-1">
-                    <div className="font-semibold">{inv.name}  <br /> <span className="text-xs text-gray-500">@{inv.username}</span></div>
-                  </div>
-                  </div>
-                  
-                  {/* Dev/Investor: Message */}
-                  {(user.designation === 'Dev' || user.designation === 'Investor') && (
-                    <button
-                      onClick={() => { setActiveChatUser(inv);setDrawer('messages')}}
-                      className="px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700"
-                    >
-                      Message
-                    </button>
-                  )}
-                  {/* Founder: Message & Send Invest Proposal */}
-                  {user.designation === 'Founder' && (
-                    <>
-                    <div className="flex flex-row gap-1" >
-                      <button
-                        onClick={() => { setActiveChatUser(inv);setDrawer('messages')}}
-                        className="px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700"
-                      >
-                        Message
-                      </button>
-                      <button
-                        onClick={() =>
-                          founderRequest({
-                            receiverId: inv._id,
-                            requestType: 'invest',
-                            startupId: user.startupId?._id
-                          })
-                        }
-                        className="px-3 py-1 bg-pink-600 text-white rounded hover:bg-pink-700"
-                      >
-                        Invite Investor
-                      </button>
+                      <p className="text-xs sm:text-sm text-gray-600 mt-1 line-clamp-2">
+                        {startup.desc}
+                      </p>
+                      {openRoles.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {openRoles.map((role) => (
+                            <span
+                              key={role._id}
+                              className="px-2 py-0.5 rounded-full bg-pink-50 text-pink-700 text-[11px] font-medium"
+                            >
+                              {role.roleName}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-2 text-xs text-gray-500 flex items-center gap-1.5">
+                        <span>
+                          by{' '}
+                          <span className="text-pink-600 font-semibold">
+                            @{startup.founderId?.username}
+                          </span>
+                        </span>
+                        {startup.founderId?.username && (
+                          <MessageSquare
+                            className="w-3.5 h-3.5 text-gray-500 hover:text-violet-600 cursor-pointer"
+                            onClick={() => openChat(startup.founderId)}
+                          />
+                        )}
                       </div>
-                    </>
-                    
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-      
-
-          {/* --- Devs Tab (already handled) --- */}
-          {activeTab === 'devs' && (
-            <div className="space-y-4">
-              {results.devs.map((dev) => (
-                <div key={dev._id} className="bg-white rounded shadow p-4 flex flex-col items-center gap-4">
-                  <div className="flex flex-row gap-2">
-                  <div>
-                  <img src={ dev.photo ? `${BASE_URL}/api/upload/profile_pics/` +dev.photo : '/default.jpg'} onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/profile_pics/default.jpg`; }} className="w-14 h-14 rounded-full object-cover" alt="" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="font-semibold flex justify justify-between"><span> {dev.name}</span>
-                    
-                    <button
-                    onClick={() => { setActiveChatUser(dev);setDrawer('messages')     } }
-                    className="   text-white rounded"
-                  >
-                    <MessageSquare className='text-gray-600 hover:text-gray-400' />
-                  </button>
-                    
                     </div>
-                    <span className='text-sm text-gray-600'>@{dev.username}</span>
-                    <div className="text-xs text-gray-600">Techie</div>
-                    <div className="text-xs text-gray-500">Skills: {dev.skills?.join(', ')}</div>
-                    <div className="text-xs text-gray-400">{dev.desc}</div>
                   </div>
-                </div>
-                  <div className="flex items-center gap-2">
-                  
-                  {user.designation === 'Founder' && user.startupId?.teamId?.roles?.length > 0 && (
-                    <div className="flex flex-row  gap-2">
+
+                  {user.designation === 'Dev' && openRoles.length > 0 && (
+                    <div className="flex flex-col gap-2 pt-2 border-t border-gray-100">
                       <select
-                        className="border rounded p-1 text-sm border-gray-300"
-                        value={selectedRoles[dev._id] || ''}
-                        onChange={e =>
-                          setSelectedRoles({ ...selectedRoles, [dev._id]: e.target.value })
+                        className="border rounded-xl px-3 py-2 text-sm border-gray-200 bg-gray-50 focus:outline-none focus:border-pink-500"
+                        value={selectedRoles[startup._id] || ''}
+                        onChange={(e) =>
+                          setSelectedRoles((prev) => ({
+                            ...prev,
+                            [startup._id]: e.target.value,
+                          }))
                         }
                       >
                         <option value="">Select Role</option>
-                        {user.startupId.teamId.roles.map((role) => (
-                           <> { (role.assignedTo === null && role.assignedTo !== undefined ) && (
-                                 <option key={role._id} value={role._id}>
-                                      {role.roleName}
-                                </option>
-                                )}
-                            </>
+                        {openRoles.map((role) => (
+                          <option key={role._id} value={role._id}>
+                            {role.roleName}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        className="border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-pink-500"
+                        placeholder="Add remarks (required)"
+                        value={remarks[startup._id] || ''}
+                        onChange={(e) =>
+                          setRemarks((prev) => ({
+                            ...prev,
+                            [startup._id]: e.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        onClick={() =>
+                          sendJobRequest(
+                            startup._id,
+                            remarks[startup._id],
+                            selectedRoles[startup._id]
+                          )
+                        }
+                        className="px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                        disabled={
+                          busyId === startup._id ||
+                          !selectedRoles[startup._id] ||
+                          !remarks[startup._id]?.trim()
+                        }
+                      >
+                        {busyId === startup._id ? 'Sending...' : 'Send Job Request'}
+                      </button>
+                    </div>
+                  )}
+
+                  {user.designation === 'Investor' && (
+                    <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-gray-100">
+                      <input
+                        type="text"
+                        className="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-pink-500"
+                        placeholder="Enter your bid / note (required)"
+                        value={remarks[startup._id] || ''}
+                        onChange={(e) =>
+                          setRemarks((prev) => ({
+                            ...prev,
+                            [startup._id]: e.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        onClick={() =>
+                          sendInvestRequest(startup._id, remarks[startup._id])
+                        }
+                        className="px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-sm font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+                        disabled={
+                          busyId === startup._id || !remarks[startup._id]?.trim()
+                        }
+                      >
+                        {busyId === startup._id ? 'Sending...' : 'Offer Funding'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+          {/* Founders Search Tab */}
+          {activeTab === 'founders' &&
+            results.founders.map((founder) => (
+              <div
+                key={founder._id}
+                className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex items-center gap-3.5"
+              >
+                <SmartImage
+                  src={founder.photo}
+                  folder="profile_pics"
+                  transform="w-120,h-120,fo-face,c-maintain_ratio,f-auto,q-80"
+                  className="w-12 h-12 rounded-full object-cover"
+                  wrapperClassName="w-12 h-12 rounded-full shrink-0"
+                  alt={founder.name}
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-gray-900 truncate">
+                    {founder.name}
+                  </div>
+                  <div className="text-xs text-gray-500">@{founder.username}</div>
+                </div>
+                <button
+                  onClick={() => openChat(founder)}
+                  className="px-3.5 py-1.5 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Message
+                </button>
+              </div>
+            ))}
+
+          {/* Investors Search Tab */}
+          {activeTab === 'investors' &&
+            results.investors.map((inv) => (
+              <div
+                key={inv._id}
+                className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3">
+                  <SmartImage
+                    src={inv.photo}
+                    folder="profile_pics"
+                    transform="w-120,h-120,fo-face,c-maintain_ratio,f-auto,q-80"
+                    className="w-12 h-12 rounded-full object-cover"
+                    wrapperClassName="w-12 h-12 rounded-full shrink-0"
+                    alt={inv.name}
+                  />
+                  <div>
+                    <div className="font-semibold text-gray-900">{inv.name}</div>
+                    <div className="text-xs text-gray-500">@{inv.username}</div>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => openChat(inv)}
+                    className="px-3 py-1.5 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    Message
+                  </button>
+                  {user.designation === 'Founder' && user.startupId?._id && (
+                    <button
+                      disabled={busyId === inv._id}
+                      onClick={() =>
+                        founderRequest({
+                          receiverId: inv._id,
+                          requestType: 'invest',
+                          startupId: user.startupId._id,
+                        })
+                      }
+                      className="px-3 py-1.5 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      Invite
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+
+          {/* Devs Search Tab */}
+          {activeTab === 'devs' &&
+            results.devs.map((dev) => {
+              const founderOpenRoles = getOpenRoles(user.startupId || {});
+              return (
+                <div
+                  key={dev._id}
+                  className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <SmartImage
+                      src={dev.photo}
+                      folder="profile_pics"
+                      transform="w-120,h-120,fo-face,c-maintain_ratio,f-auto,q-80"
+                      className="w-12 h-12 rounded-full object-cover"
+                      wrapperClassName="w-12 h-12 rounded-full shrink-0"
+                      alt={dev.name}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-semibold text-gray-900 truncate">
+                          {dev.name}
+                        </div>
+                        <button
+                          onClick={() => openChat(dev)}
+                          className="text-gray-500 hover:text-violet-600 cursor-pointer"
+                          title="Message"
+                        >
+                          <MessageSquare className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="text-xs text-pink-600">@{dev.username}</div>
+                      {dev.skills?.length > 0 && (
+                        <div className="text-xs text-gray-500 mt-1">
+                          Skills:{' '}
+                          {Array.isArray(dev.skills)
+                            ? dev.skills.join(', ')
+                            : dev.skills}
+                        </div>
+                      )}
+                      {dev.desc && (
+                        <div className="text-xs text-gray-400 mt-0.5 line-clamp-2">
+                          {dev.desc}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {user.designation === 'Founder' && founderOpenRoles.length > 0 && (
+                    <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-gray-100">
+                      <select
+                        className="flex-1 border rounded-xl px-3 py-1.5 text-sm border-gray-200 bg-gray-50"
+                        value={selectedRoles[dev._id] || ''}
+                        onChange={(e) =>
+                          setSelectedRoles((prev) => ({
+                            ...prev,
+                            [dev._id]: e.target.value,
+                          }))
+                        }
+                      >
+                        <option value="">Select Role</option>
+                        {founderOpenRoles.map((role) => (
+                          <option key={role._id} value={role._id}>
+                            {role.roleName}
+                          </option>
                         ))}
                       </select>
                       <button
@@ -449,163 +516,190 @@ const StartupFeed = ({ user, setErrors, setActiveChatUser, setDrawer }) => {
                             targetRoleId: selectedRoles[dev._id],
                           })
                         }
-                        className="px-3 py-1 md:text-[14px] bg-pink-600 text-white rounded hover:bg-pink-700"
-                        disabled={!selectedRoles[dev._id]}
+                        className="px-4 py-1.5 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                        disabled={busyId === dev._id || !selectedRoles[dev._id]}
                       >
-                      Offer job
+                        Offer Job
                       </button>
                     </div>
                   )}
-                  </div>
                 </div>
-              ))}
-            </div>
-          )}
+              );
+            })}
         </div>
-
+      ) : isInitialLoading ? (
+        <StartupCardSkeleton count={3} />
+      ) : visibleFeed.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-10 text-center">
+          <p className="text-gray-600 font-medium">No startups in the feed yet.</p>
+          <p className="text-sm text-gray-400 mt-1">
+            Check back soon or create your own startup from the dashboard!
+          </p>
+        </div>
       ) : (
-        // Default: Show startup feed
-        <div className="grid md:grid-cols-1 gap-6">
-          {[...feed]
-            .reverse()
-            .filter(
-              startup =>
-                !(
-                  user.designation === 'Founder' &&
-                  startup.founderId?.username === user.username
-                )
-            )
-            .map((startup, idx) => (
-              <div
-                key={idx}
-                className="bg-white rounded-xl shadow-lg p-0 flex flex-col border border-gray-200 max-w-md mx-auto"
-                style={{
-                  boxShadow: "0 2px 8px rgba(0,0,0,0.07)",
-                  marginBottom: "2rem",
-                  overflow: "hidden",
-                }}
+        <div className="space-y-5 fade-in">
+          {visibleFeed.map((startup) => {
+            const openRoles = getOpenRoles(startup);
+            return (
+              <article
+                key={startup._id}
+                className="bg-white rounded-2xl shadow-sm hover:shadow-md transition-shadow duration-300 flex flex-col border border-gray-100 overflow-hidden"
               >
                 {/* Header: Founder Info */}
-                <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100 bg-gray-50">
-                  <img
-                    src={  `${BASE_URL}/api/upload/profile_pics/`+ startup.founderId?.photo || "/default.jpg"} onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/profile_pics/default.jpg`; }}
-                    alt="Founder"
-                    className="w-10 h-10 rounded-full object-cover border"
+                <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100 bg-slate-50/70">
+                  <SmartImage
+                    src={startup.founderId?.photo}
+                    folder="profile_pics"
+                    transform="w-100,h-100,fo-face,c-maintain_ratio,f-auto,q-80"
+                    alt={startup.founderId?.name || 'Founder'}
+                    className="w-10 h-10 rounded-full object-cover border border-white shadow-xs"
+                    wrapperClassName="w-10 h-10 rounded-full shrink-0"
                   />
-                  <div>
-                    <div className="font-semibold text-gray-800 text-sm">{startup.founderId?.name}</div>
-                    <div className="text-xs text-gray-500">@{startup.founderId?.username}</div>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-gray-900 text-sm truncate">
+                      {startup.founderId?.name}
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      @{startup.founderId?.username}
+                    </div>
                   </div>
-                  <span className="ml-auto text-xs px-2 py-1 bg-green-100 text-green-700 rounded">
+                  <span className="ml-auto text-[11px] font-semibold px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full capitalize shrink-0">
                     {startup.status}
                   </span>
                 </div>
 
                 {/* Startup Image */}
-                <div className="w-full h-48 bg-gray-100 flex items-center justify-center overflow-hidden">
-                  <img
-                    src={startup.photo ? `${BASE_URL}/api/upload/startup_pics/` + startup.photo : '/default.jpg'}
-                    onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/profile_pics/default.jpg`; }}
+                <div className="w-full h-56 sm:h-64 bg-violet-50 overflow-hidden">
+                  <SmartImage
+                    src={startup.photo}
+                    folder="startup_pics"
+                    transform="w-900,h-540,c-at_max,f-auto,q-82"
                     className="object-cover w-full h-full"
-                    alt="startup"
+                    wrapperClassName="w-full h-full block"
+                    alt={startup.name}
                   />
                 </div>
 
-                {/* Content */}
-                <div className="flex-1 flex flex-col px-4 py-3">
-                  <h3 className="text-lg font-bold text-gray-800 mb-1">{startup.name}</h3>
-                  <p className="text-sm text-gray-600 mb-2 line-clamp-3">{startup.desc}</p>
-                  <div className="mb-2">
-                    <span className="text-xs font-semibold text-gray-500">Open Roles: </span>
-                    <span className="text-xs text-pink-600">{startup.teamId?.roles?.map((role) => (
-              
-              <> { (role.assignedTo === null && role.assignedTo !== undefined ) && (
-              <p key={role._id} value={role._id} className='inline'>
-                {role.roleName},
-              </p>
-              )}
-              </>
-
-            ))}</span>
+                {/* Body */}
+                <div className="flex-1 flex flex-col px-4 sm:px-5 py-4 space-y-3">
+                  <div>
+                    <h3 className="text-lg font-bold text-gray-900">
+                      {startup.name}
+                    </h3>
+                    <p className="text-sm text-gray-600 mt-1 leading-relaxed line-clamp-3">
+                      {startup.desc}
+                    </p>
                   </div>
-   {  user.designation !== 'Investor' && user.designation !== 'Admin' && user.designation !== 'Founder' && (
-                <select
-                  className="border rounded p-1 mb-2 w-full text-sm border-gray-300"
-                  value={selectedRoles[idx] || ''}
-                  onChange={e =>
-                    setSelectedRoles({ ...selectedRoles, [idx]: e.target.value })
-                  }
-                >
-                  <option value=""   className='text-gray-300'>Select Role</option>
-                  {startup.teamId?.roles?.map((role, idx) => (
-                     <> { (role.assignedTo === null && role.assignedTo !== undefined ) && (
-                              <option key={role._id} value={role._id}>
-                                    {role.roleName}
-                              </option>
-                        )}
-                    </>
-                  ))}
-                </select>
-)}
-                {/* Remarks/Bid input */}
-                {user.designation !== 'Investor' && user.designation !== 'Admin' && user.designation !== 'Founder' && (
-                  <input
-                    type="text"
-                    className="border border-gray-300 rounded p-1 mb-2 w-full text-sm"
-                    placeholder="Add remarks for job (required)"
-                    value={remarks[idx] || ''}
-                    onChange={e => setRemarks({ ...remarks, [idx]: e.target.value })}
-                  />
-                )}
-                {user.designation === 'Investor' && (
-                  <input
-                    type="text"
-                    className="border border-gray-300 rounded p-1 mb-2 w-full text-sm"
-                    placeholder="Enter your bid (required)"
-                    value={remarks[idx] || ''}
-                    onChange={e => setRemarks({ ...remarks, [idx]: e.target.value })}
-                  />
-                )}
-              </div>
 
-              {/* Actions */}
-              <div className="flex items-center justify-between px-4 py-2 border-t border-gray-100 bg-gray-50">
-                <button
-                  onClick={() => {
-                    setActiveChatUser({
-                      username: startup.founderId?.username,
-                      name: startup.founderId?.name,
-                      photo: startup.founderId?.photo,
-                      designation: startup.founderId?.designation,
-                    });
-                    setDrawer('messages')
-                  }
-                  }
-                  className="flex-1 mr-2 px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm transition"
-                >
-                  Message Founder
-                </button>
-                {user.designation !== 'Admin' && user.designation !== 'Founder' && (
-                  <button
-                    className="flex-1 px-3 py-1 bg-pink-600 text-white rounded hover:bg-pink-700 text-sm transition"
-                    onClick={() => {
-                      if (user.designation === 'Investor') {
-                        sendInvestRequest(startup._id, remarks[idx]);
-                      } else {
-                        sendJobRequest(startup._id, remarks[idx], selectedRoles[idx]);
+                  {openRoles.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-semibold text-gray-500 mr-1">
+                        Open Roles:
+                      </span>
+                      {openRoles.map((role) => (
+                        <span
+                          key={role._id}
+                          className="px-2.5 py-0.5 rounded-full bg-pink-50 text-pink-700 text-xs font-medium border border-pink-100"
+                        >
+                          {role.roleName}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {user.designation === 'Dev' && openRoles.length > 0 && (
+                    <div className="grid sm:grid-cols-2 gap-2 pt-1">
+                      <select
+                        className="border rounded-xl px-3 py-2 text-sm border-gray-200 bg-gray-50 focus:outline-none focus:border-pink-500"
+                        value={selectedRoles[startup._id] || ''}
+                        onChange={(e) =>
+                          setSelectedRoles((prev) => ({
+                            ...prev,
+                            [startup._id]: e.target.value,
+                          }))
+                        }
+                      >
+                        <option value="">Select Role</option>
+                        {openRoles.map((role) => (
+                          <option key={role._id} value={role._id}>
+                            {role.roleName}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        className="border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-pink-500"
+                        placeholder="Add remarks (required)"
+                        value={remarks[startup._id] || ''}
+                        onChange={(e) =>
+                          setRemarks((prev) => ({
+                            ...prev,
+                            [startup._id]: e.target.value,
+                          }))
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {user.designation === 'Investor' && (
+                    <input
+                      type="text"
+                      className="border border-gray-200 rounded-xl px-3 py-2 w-full text-sm focus:outline-none focus:border-pink-500"
+                      placeholder="Enter your investment bid / message (required)"
+                      value={remarks[startup._id] || ''}
+                      onChange={(e) =>
+                        setRemarks((prev) => ({
+                          ...prev,
+                          [startup._id]: e.target.value,
+                        }))
                       }
-                    }}
-                    disabled={
-                      (user.designation !== 'Investor' && (!selectedRoles[idx] || !remarks[idx])) ||
-                      (user.designation === 'Investor' && !remarks[idx])
-                    }
+                    />
+                  )}
+                </div>
+
+                {/* Actions */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 px-4 sm:px-5 py-3 border-t border-gray-100 bg-slate-50/60">
+                  <button
+                    onClick={() => openChat(startup.founderId)}
+                    className="flex-1 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-sm font-semibold transition cursor-pointer"
                   >
-                    Send{user.designation === 'Investor' ? ' invest ' : ' job '}Request
+                    Message Founder
                   </button>
-                )}
-              </div>
-            </div>
-          ))}
+                  {user.designation !== 'Admin' &&
+                    user.designation !== 'Founder' && (
+                      <button
+                        className="flex-1 px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-sm font-semibold transition disabled:opacity-50 cursor-pointer"
+                        onClick={() => {
+                          if (user.designation === 'Investor') {
+                            sendInvestRequest(startup._id, remarks[startup._id]);
+                          } else {
+                            sendJobRequest(
+                              startup._id,
+                              remarks[startup._id],
+                              selectedRoles[startup._id]
+                            );
+                          }
+                        }}
+                        disabled={
+                          busyId === startup._id ||
+                          (user.designation !== 'Investor' &&
+                            (!selectedRoles[startup._id] ||
+                              !remarks[startup._id]?.trim())) ||
+                          (user.designation === 'Investor' &&
+                            !remarks[startup._id]?.trim())
+                        }
+                      >
+                        {busyId === startup._id
+                          ? 'Sending...'
+                          : user.designation === 'Investor'
+                          ? 'Send Invest Request'
+                          : 'Send Job Request'}
+                      </button>
+                    )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

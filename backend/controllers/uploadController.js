@@ -1,152 +1,140 @@
-import mongoose from 'mongoose';
-import Grid from 'gridfs-stream';
-import { GridFSBucket } from "mongodb";
- 
-let gfs;
-mongoose.connection.once('open', () => {
-  gfs = Grid(mongoose.connection.db, mongoose.mongo);
-  gfs.collection('uploads');
-});
+import Media from '../models/Media.js';
+import {
+  getImageKit,
+  getImageKitEndpoint,
+  isImageKitConfigured,
+} from '../config/imagekit.js';
 
-export const uploadMedia = (req, res) => {
-  // Multer already handled the upload, just respond
-//  console.log("Upload media called..");
-  if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
-  res.status(201).json({ filename: req.file.filename, message: 'File uploaded successfully' });
+const ALLOWED_FOLDERS = new Set(['profile_pics', 'startup_pics', 'uploads']);
+
+const resolveFolder = (rawFolder) => {
+  const cleaned = String(rawFolder || '')
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  return ALLOWED_FOLDERS.has(cleaned) ? cleaned : 'uploads';
 };
-/*
-export const getMedia = (req, res) => {
-  if (!gfs) return res.status(500).json({ message: 'GridFS not initialized' });
-/*
+
+const sanitizeFileName = (name) => {
+  const base = String(name || 'image').replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${Date.now()}-${base}`;
+};
+
+export const uploadMedia = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: 'No file uploaded' });
+    }
+
+    const folder = resolveFolder(req.query.folder || req.body?.folder);
+    const imagekit = getImageKit();
+
+    const result = await imagekit.upload({
+      file: req.file.buffer,
+      fileName: sanitizeFileName(req.file.originalname),
+      folder: `/${folder}`,
+      useUniqueFileName: true,
+    });
+
+    // Save upload metadata for tracking without blocking response if metadata write fails
+    Media.create({
+      filename: result.name,
+      url: result.url,
+      thumbnailUrl: result.thumbnailUrl || result.url,
+      fileId: result.fileId,
+      folder,
+      contentType: req.file.mimetype,
+      size: req.file.size,
+      userId: req.user?.id || req.user?._id,
+    }).catch((err) => console.error('Media metadata save error:', err.message));
+
+    return res.status(201).json({
+      url: result.url,
+      thumbnailUrl: result.thumbnailUrl || result.url,
+      fileId: result.fileId,
+      filename: result.name,
+      folder,
+      message: 'File uploaded successfully',
+    });
+  } catch (err) {
+    console.error('ImageKit upload error:', err);
+    return res.status(500).json({
+      message: err.message || 'Image upload failed',
+    });
+  }
+};
+
+export const uploadDefaultMedia = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: 'No file uploaded' });
+    }
+
+    const folder = resolveFolder(req.query.folder || req.body?.folder);
+    const imagekit = getImageKit();
+
+    const result = await imagekit.upload({
+      file: req.file.buffer,
+      fileName: String(req.file.originalname || 'default.jpg').replace(/[^a-zA-Z0-9._-]/g, '_'),
+      folder: `/${folder}`,
+      useUniqueFileName: false,
+    });
+
+    return res.status(201).json({
+      url: result.url,
+      thumbnailUrl: result.thumbnailUrl || result.url,
+      fileId: result.fileId,
+      filename: result.name,
+      folder,
+      message: 'Default file uploaded successfully',
+    });
+  } catch (err) {
+    console.error('ImageKit default upload error:', err);
+    return res.status(500).json({
+      message: err.message || 'Image upload failed',
+    });
+  }
+};
+
+export const getImageKitAuthParams = (req, res) => {
+  try {
+    const imagekit = getImageKit();
+    const authParams = imagekit.getAuthenticationParameters();
+    return res.status(200).json({
+      ...authParams,
+      publicKey: process.env.IMAGEKIT_PUBLIC_KEY,
+      urlEndpoint: getImageKitEndpoint(),
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+export const deleteMedia = async (req, res) => {
+  try {
+    const { fileId } = req.params;
+    if (!fileId) {
+      return res.status(400).json({ message: 'fileId is required' });
+    }
+    const imagekit = getImageKit();
+    await imagekit.deleteFile(fileId);
+    await Media.findOneAndDelete({ fileId }).catch(() => {});
+    return res.status(200).json({ message: 'File deleted successfully' });
+  } catch (err) {
+    console.error('ImageKit delete error:', err);
+    return res.status(500).json({ message: err.message || 'Failed to delete file' });
+  }
+};
+
+// Legacy redirect helper for records that still hold a plain filename instead of a full ImageKit URL
+export const redirectLegacyMedia = (folder) => (req, res) => {
   const filename = req.params.filename;
-  gfs.files.findOne({ filename }, (err, file) => {
-    if (err) return res.status(500).json({ message: 'Error finding file' });
-    if (!file || file.length === 0) return res.status(404).json({ message: 'File not found' });
-
-    // Check if file is an image (optional)
-    if (!file.contentType.startsWith('image/')) {
-      return res.status(400).json({ message: 'Not an image file' });
-    }
-
-    res.set('Content-Type', file.contentType);
-
-    const readstream = gfs.createReadStream(file.filename);
-
-    readstream.on('error', (err) => {
-      // If headers not sent, send error
-      if (!res.headersSent) {
-        res.status(500).json({ message: 'Error streaming file' });
-      }
-    });
-
-    readstream.on('end', () => {
-      // End the response if not already ended
-      if (!res.headersSent) res.end();
-    });
-
-    readstream.pipe(res);
-  
-  });
-
-  try {
-    const { filename } = req.params;
-
-    // Check if file exists
-    const files = await conn.connection.db
-      .collection("uploads.files")
-      .find({ filename })
-      .toArray();
-
-    if (!files || files.length === 0) {
-      return res.status(404).json({ message: "File not found" });
-    }
-
-    res.set("Content-Type", files[0].contentType || "application/octet-stream");
-    res.set("Content-Disposition", `inline; filename="${filename}"`);
-
-    // Stream file to response
-    const downloadStream = gfsBucket.openDownloadStreamByName(filename);
-    downloadStream.pipe(res);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
+  if (!filename) {
+    return res.status(404).json({ message: 'File not found' });
   }
+  if (!isImageKitConfigured()) {
+    return res.status(404).json({ message: 'ImageKit endpoint is not configured' });
+  }
+  const endpoint = getImageKitEndpoint();
+  const safePath = folder ? `${folder}/${encodeURIComponent(filename)}` : encodeURIComponent(filename);
+  return res.redirect(302, `${endpoint}/${safePath}`);
 };
-
-
-
-
- Route to fetch file by filename
-app.get("/file/:filename", async (req, res) => {
-  try {
-    const { filename } = req.params;
-
-    // Check if file exists
-    const files = await conn.connection.db
-      .collection("uploads.files")
-      .find({ filename })
-      .toArray();
-
-    if (!files || files.length === 0) {
-      return res.status(404).json({ message: "File not found" });
-    }
-
-    res.set("Content-Type", files[0].contentType || "application/octet-stream");
-    res.set("Content-Disposition", `inline; filename="${filename}"`);
-
-    // Stream file to response
-    const downloadStream = gfsBucket.openDownloadStreamByName(filename);
-    downloadStream.pipe(res);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-*/
-
-/*
-
-import mongoose from "mongoose";
-import { GridFSBucket } from "mongodb";
-import express from "express";
-
-const app = express();
-
-// Mongo connection
-const conn = await mongoose.connect("mongodb://localhost:27017/mydb");
-
-// Create GridFS bucket instance
-let gfsBucket;
-conn.connection.once("open", () => {
-  gfsBucket = new GridFSBucket(conn.connection.db, {
-    bucketName: "uploads" // default is 'fs'
-  });
-});
-
-// Route to fetch file by filename
-app.get("/file/:filename", async (req, res) => {
-  try {
-    const { filename } = req.params;
-
-    // Check if file exists
-    const files = await conn.connection.db
-      .collection("uploads.files")
-      .find({ filename })
-      .toArray();
-
-    if (!files || files.length === 0) {
-      return res.status(404).json({ message: "File not found" });
-    }
-
-    res.set("Content-Type", files[0].contentType || "application/octet-stream");
-    res.set("Content-Disposition", `inline; filename="${filename}"`);
-
-    // Stream file to response
-    const downloadStream = gfsBucket.openDownloadStreamByName(filename);
-    downloadStream.pipe(res);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-app.listen(5000, () => console.log("Server running on port 5000"));
-
-*/

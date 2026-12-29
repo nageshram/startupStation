@@ -1,169 +1,222 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { Pencil } from 'lucide-react';
 import { authFetch } from '../utils/authFetch.js';
-import { toast } from 'react-toastify'
+import { toast } from 'react-toastify';
 import { useUser } from './UserContext.jsx';
+import { useCachedQuery, invalidateCache } from '../utils/dataCache.js';
 import { sanitizeInput } from '../utils/sanitizeInput.js';
+import SmartImage from '../components/SmartImage.jsx';
+import { FormSkeleton } from '../components/Skeletons.jsx';
 
-const BASE_URL = import.meta.env.VITE_API_URL
 const UpdateProfile = () => {
   const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({});
   const [devProfile, setDevProfile] = useState({});
-  const [profilePic, setProfilePic] = useState('');
+  const [photoFile, setPhotoFile] = useState(null);
   const [previewPic, setPreviewPic] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
-  const { user , refreshUser } = useUser();
-  useEffect(() => {
-    async function fetchData() {
-      try {
-        const res = await authFetch('/api/users', { method: 'GET' });
-        const userData = await res.json();
-        setForm(userData);
-        if (userData.photo) {
-          const imgUrl = `${BASE_URL}/api/upload/profile_pics/${userData.photo}`;
-          try {
-            const imgRes = await fetch(imgUrl, { method: 'GET' });
-            if (imgRes.ok) {
-              setProfilePic(userData.photo);
-            } else {
-              setProfilePic('');
-            }
-          } catch {
-            setProfilePic('');
-          }
-        } else {
-          setProfilePic('');
-        }
+  const { user, setUser, refreshUser, isInitialLoading } = useUser();
 
-        if (userData.designation === 'Dev') {
-          const devRes = await authFetch('/api/users/dev/profile', { method: 'GET' });
-          if (devRes.ok) {
-            const devData = await devRes.json();
-            setDevProfile(devData);
-          }
-        }
-      } catch {
-        setError('Failed to load profile');
-      }
+  const { data: cachedDevProfile } = useCachedQuery(
+    user?.designation === 'Dev' ? `devProfile:${user._id}` : null,
+    '/api/users/dev/profile',
+    {
+      enabled: Boolean(user?.designation === 'Dev'),
+      ttl: 2 * 60 * 1000,
     }
-    fetchData();
-  }, []);
+  );
+
+  // Hydrate form cleanly from cached user without extra network roundtrips
+  useEffect(() => {
+    if (user && !editing) {
+      setForm(user);
+    }
+  }, [user, editing]);
+
+  useEffect(() => {
+    if (cachedDevProfile && !editing) {
+      setDevProfile({
+        ...cachedDevProfile,
+        skills: Array.isArray(cachedDevProfile.skills)
+          ? cachedDevProfile.skills.join(', ')
+          : cachedDevProfile.skills || '',
+      });
+    }
+  }, [cachedDevProfile, editing]);
+
+  // Clean up object URLs on unmount/change
+  useEffect(() => {
+    return () => {
+      if (previewPic && previewPic.startsWith('blob:')) {
+        URL.revokeObjectURL(previewPic);
+      }
+    };
+  }, [previewPic]);
 
   const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: sanitizeInput(e.target.value) });
+    const { name, value } = e.target;
+    setForm((prev) => ({ ...prev, [name]: sanitizeInput(value) }));
   };
 
   const handleDevChange = (e) => {
-    setDevProfile({ ...devProfile, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    setDevProfile((prev) => ({ ...prev, [name]: value }));
   };
 
   const handlePicChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      setPreviewPic(URL.createObjectURL(file));
-      setProfilePic(file);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (previewPic && previewPic.startsWith('blob:')) {
+      URL.revokeObjectURL(previewPic);
     }
+    setPreviewPic(URL.createObjectURL(file));
+    setPhotoFile(file);
+  };
+
+  const handleCancel = () => {
+    setEditing(false);
+    setPhotoFile(null);
+    setPreviewPic('');
+    setPassword('');
+    setError('');
+    if (user) setForm(user);
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError('');
+
     try {
-      let photoFilename = form.photo;
+      let photoUrl = form.photo;
 
-      if (profilePic) {
+      // Upload new image directly to ImageKit backend route and store the returned CDN URL
+      if (photoFile) {
         const imgForm = new FormData();
-        imgForm.append('file', profilePic);
-        
+        imgForm.append('file', photoFile);
 
-        const imgRes = await authFetch('/api/upload', {
+        const imgRes = await authFetch('/api/upload?folder=profile_pics', {
           method: 'POST',
           body: imgForm,
         });
-        if (!imgRes.ok) throw new Error('Image upload failed');
         const imgData = await imgRes.json();
-        //console.log(imgData.filename);
-        photoFilename = imgData.filename;
+        if (!imgRes.ok) {
+          throw new Error(imgData.message || 'Image upload failed');
+        }
+        photoUrl = imgData.url || imgData.filename;
       }
 
       const updateData = {};
       Object.entries(form).forEach(([key, value]) => {
-        if (key === 'username' || (typeof value === 'string' ? value.trim() !== '' : value)) {
+        if (['_id', 'startupId', 'dev', 'createdAt', 'updatedAt', '__v'].includes(key)) {
+          return;
+        }
+        if (key === 'username' || (typeof value === 'string' ? value.trim() !== '' : Boolean(value))) {
           updateData[key] = value;
         }
       });
-      if (photoFilename) updateData.photo = photoFilename;
-      if (password.trim()) updateData.password = password;
-       if(updateData)
-       {
-        const res = await authFetch('/api/users',
-           { method: 'PUT',
-             headers :{'Content-Type':'application/json'},
-             body:JSON.stringify(updateData)});
-             if(!res.ok) toast.error("Failed to update user");
-             else{ await refreshUser(); }
-        
-       }
 
-      if (form.designation === 'Dev') {
-        const devProfileToSend = {};
-        Object.entries(devProfile).forEach(([key, value]) => {
-          if (typeof value === 'string' ? value.trim() !== '' : value) {
-            devProfileToSend[key] = value;
-          }
-        });
-        if (Object.keys(devProfileToSend).length > 0) {
-          const devRes = await authFetch('/api/users/dev/profile', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(devProfileToSend),
-          });
-        }
+      if (photoUrl) updateData.photo = photoUrl;
+      if (password.trim()) updateData.password = password;
+
+      const res = await authFetch('/api/users', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updateData),
+      });
+
+      if (!res.ok) {
+        throw new Error('Failed to update user profile');
       }
 
+      const updatedUser = await res.json();
+      // Optimistically update context cache immediately so Navbar & Sidebar update instantly!
+      setUser((prev) => ({ ...(prev || {}), ...updatedUser, photo: photoUrl || updatedUser.photo }));
+
+      if (form.designation === 'Dev') {
+        const skillsArr =
+          typeof devProfile.skills === 'string'
+            ? devProfile.skills
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : devProfile.skills || [];
+
+        const devPayload = {
+          skills: skillsArr,
+          github: devProfile.github || '',
+          experience: devProfile.experience || '',
+          portfolioLink: devProfile.portfolioLink || '',
+          desc: devProfile.desc || '',
+        };
+
+        await authFetch('/api/users/dev/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(devPayload),
+        });
+        invalidateCache(`devProfile:${user._id}`);
+      }
+
+      setPhotoFile(null);
+      setPreviewPic('');
+      setPassword('');
       setEditing(false);
-      setError('');
       toast.success('Profile updated!');
+      refreshUser();
     } catch (err) {
-      setError('Failed to update profile');
+      setError(err.message || 'Failed to update profile');
+      toast.error(err.message || 'Failed to update profile');
+    } finally {
+      setSaving(false);
     }
   };
 
-  if (!form.username) return <div className="p-8 text-center">Loading...</div>;
+  if (isInitialLoading && !user) return <FormSkeleton />;
 
   return (
-    <div className="w-full h-full bg-white rounded-lg shadow-md p-6 mt-4 md:mt-6 mx-auto max-w-6xl">
+    <div className="w-full bg-white rounded-2xl shadow-sm border border-gray-100 p-5 sm:p-8 fade-in">
       {error && (
-        <div className="mb-4 text-red-600 bg-red-100 border border-red-300 rounded p-2 text-center">
+        <div className="mb-5 text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-center">
           {error}
         </div>
       )}
 
-      <div className="flex flex-col md:flex-row items-center md:items-start justify-between gap-6">
-        <div className="flex flex-col items-center">
+      <div className="flex flex-col lg:flex-row items-center lg:items-start gap-8">
+        {/* Avatar Card */}
+        <div className="flex flex-col items-center lg:w-56 shrink-0">
           <div className="relative">
-            <img
-              src={
-                previewPic
-                  ? previewPic
-                  : profilePic && typeof profilePic === 'string'
-                  ? `${BASE_URL}/api/upload/profile_pics/${profilePic}`
-                  : 'default.jpg'
-              } onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/profile_pics/default.jpg`; }}
-              alt="Profile"
-              className="w-24 h-24 rounded-full object-cover border"
-            />
+            {previewPic ? (
+              <img
+                src={previewPic}
+                alt="Preview"
+                className="w-28 h-28 rounded-full object-cover border-2 border-pink-400 shadow-md"
+              />
+            ) : (
+              <SmartImage
+                src={form.photo}
+                folder="profile_pics"
+                transform="w-280,h-280,fo-face,c-maintain_ratio,f-auto,q-85"
+                alt={form.name || 'Profile'}
+                className="w-28 h-28 rounded-full object-cover border-2 border-violet-100 shadow-sm"
+                wrapperClassName="w-28 h-28 rounded-full"
+              />
+            )}
             {editing && (
               <button
-                className="absolute bottom-0 right-0 bg-pink-600 text-white rounded-full p-1"
-                onClick={() => fileInputRef.current.click()}
-                title="Change picture"
+                type="button"
+                className="absolute bottom-0 right-0 bg-gradient-to-r from-pink-600 to-violet-600 text-white rounded-full p-2 shadow-md hover:scale-105 transition cursor-pointer"
+                onClick={() => fileInputRef.current?.click()}
+                title="Change profile photo"
+                aria-label="Change profile photo"
               >
-                <span className="material-icons">edit</span>
+                <Pencil className="w-4 h-4" />
               </button>
             )}
-            <form enctype="multipart/formdata">
             <input
               type="file"
               name="file"
@@ -172,124 +225,102 @@ const UpdateProfile = () => {
               className="hidden"
               onChange={handlePicChange}
             />
-            </form>
           </div>
-          <h2 className="mt-2 font-bold text-gray-700 text-center">{form.name}</h2>
-          <p className="text-pink-700 font-semibold">@{form.username}</p>
-          <p className="text-gray-600 capitalize">{form.designation}</p>
+
+          <h2 className="mt-3 font-bold text-lg text-gray-900 text-center">
+            {form.name}
+          </h2>
+          <p className="text-pink-600 font-semibold text-sm">@{form.username}</p>
+          <span className="mt-1.5 px-3 py-0.5 rounded-full bg-violet-50 text-violet-700 text-xs font-semibold capitalize">
+            {form.designation}
+          </span>
 
           {!editing && (
             <button
               type="button"
-              className="mt-3 px-4 py-2 bg-pink-600 text-white rounded hover:bg-pink-700"
+              className="mt-4 px-5 py-2 bg-gradient-to-r from-pink-600 to-violet-600 text-white text-sm font-semibold rounded-xl shadow-sm hover:opacity-95 transition cursor-pointer"
               onClick={() => setEditing(true)}
             >
-              Edit
+              Edit Profile
             </button>
           )}
         </div>
 
-        <form className="flex-1 w-full h-screen **:border-gray-300 " onSubmit={handleSave} encType="multipart/form-data">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-            <span className='font-semibold text-pink-700 my-5'>Profile Details</span>
-            <br />
-              <label>
-                Name
-                <input
-                  type="text"
-                  name="name"
-                  value={form.name || ''}
-                  onChange={handleChange}
-                  disabled={!editing}
-                  className="w-full border rounded p-2 mt-1"
-                />
-              </label>
-              <label>
-                Email
-                <input
-                  type="email"
-                  name="email"
-                  value={form.email || ''}
-                  onChange={handleChange}
-                  disabled={!editing}
-                  className="w-full border rounded p-2 mt-1"
-                />
-              </label>
-              <label>
-                Phone
-                <input
-                  type="text"
-                  name="phno"
-                  value={form.phno || ''}
-                  onChange={handleChange}
-                  disabled={!editing}
-                  className="w-full border rounded p-2 mt-1"
-                />
-              </label>
-              <label>
-                Address
-                <input
-                  type="text"
-                  name="address"
-                  value={form.address || ''}
-                  onChange={handleChange}
-                  disabled={!editing}
-                  className="w-full border rounded p-2 mt-1"
-                />
-              </label>
-              <label>
-                Aadhar
-                <input
-                  type="text"
-                  name="aadhar"
-                  value={form.aadhar || ''}
-                  onChange={handleChange}
-                  disabled={!editing}
-                  className="w-full border rounded p-2 mt-1"
-                />
-              </label>
+        {/* Profile Form */}
+        <form className="flex-1 w-full space-y-6" onSubmit={handleSave}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="space-y-4">
+              <h3 className="font-bold text-gray-900 text-base border-b border-gray-100 pb-2">
+                Personal Information
+              </h3>
+
+              {[
+                { label: 'Full Name', name: 'name', type: 'text' },
+                { label: 'Email', name: 'email', type: 'email' },
+                { label: 'Phone', name: 'phno', type: 'text' },
+                { label: 'Address', name: 'address', type: 'text' },
+                { label: 'Aadhar', name: 'aadhar', type: 'text' },
+              ].map((field) => (
+                <label key={field.name} className="block text-sm font-medium text-gray-700">
+                  {field.label}
+                  <input
+                    type={field.type}
+                    name={field.name}
+                    value={form[field.name] || ''}
+                    onChange={handleChange}
+                    disabled={!editing}
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2 mt-1 text-gray-900 disabled:bg-gray-50 disabled:text-gray-600 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 transition"
+                  />
+                </label>
+              ))}
+
               {editing && (
-                <label>
-                  New Password
+                <label className="block text-sm font-medium text-gray-700">
+                  New Password (optional)
                   <input
                     type="password"
                     name="password"
                     value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    className="w-full border rounded p-2 mt-1"
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Leave blank to keep current password"
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2 mt-1 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
                   />
                 </label>
               )}
             </div>
 
             {form.designation === 'Dev' && (
-              <div className="space-y-3 bg-white max-sm:p-5 w-full max-sm:w-full max-sm:my-2">
-                <h3 className="font-semibold text-pink-700">Developer Profile</h3>
-                <label>
+              <div className="space-y-4">
+                <h3 className="font-bold text-gray-900 text-base border-b border-gray-100 pb-2">
+                  Developer Profile
+                </h3>
+
+                <label className="block text-sm font-medium text-gray-700">
                   Skills (comma separated)
                   <input
                     type="text"
                     name="skills"
                     value={devProfile.skills || ''}
-                    onChange={e => handleDevChange({ target: { name: 'skills', value: e.target.value } })}
+                    onChange={handleDevChange}
                     disabled={!editing}
-                    className="w-full border rounded p-2 mt-1"
                     placeholder="e.g. React, Node.js, MongoDB"
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2 mt-1 disabled:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
                   />
                 </label>
-                <label>
-                  Github
+
+                <label className="block text-sm font-medium text-gray-700">
+                  GitHub URL
                   <input
                     type="text"
                     name="github"
                     value={devProfile.github || ''}
                     onChange={handleDevChange}
                     disabled={!editing}
-                    className="w-full border rounded p-2 mt-1"
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2 mt-1 disabled:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
                   />
                 </label>
-                <label>
+
+                <label className="block text-sm font-medium text-gray-700">
                   Experience
                   <input
                     type="text"
@@ -297,10 +328,11 @@ const UpdateProfile = () => {
                     value={devProfile.experience || ''}
                     onChange={handleDevChange}
                     disabled={!editing}
-                    className="w-full border rounded p-2 mt-1"
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2 mt-1 disabled:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
                   />
                 </label>
-                <label>
+
+                <label className="block text-sm font-medium text-gray-700">
                   Portfolio Link
                   <input
                     type="text"
@@ -308,17 +340,19 @@ const UpdateProfile = () => {
                     value={devProfile.portfolioLink || ''}
                     onChange={handleDevChange}
                     disabled={!editing}
-                    className="w-full border rounded p-2 mt-1"
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2 mt-1 disabled:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
                   />
                 </label>
-                <label>
-                  Description
+
+                <label className="block text-sm font-medium text-gray-700">
+                  Bio / Description
                   <textarea
                     name="desc"
+                    rows={3}
                     value={devProfile.desc || ''}
                     onChange={handleDevChange}
                     disabled={!editing}
-                    className="w-full border rounded p-2 mt-1"
+                    className="w-full border border-gray-200 rounded-xl px-3.5 py-2 mt-1 disabled:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 resize-none"
                   />
                 </label>
               </div>
@@ -326,17 +360,19 @@ const UpdateProfile = () => {
           </div>
 
           {editing && (
-            <div className="flex gap-3 mt-6">
+            <div className="flex flex-wrap gap-3 pt-4 border-t border-gray-100">
               <button
                 type="submit"
-                className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"
+                disabled={saving}
+                className="px-6 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-sm font-semibold rounded-xl shadow-sm hover:opacity-95 transition disabled:opacity-60 cursor-pointer"
               >
-                Save
+                {saving ? 'Saving...' : 'Save Changes'}
               </button>
               <button
                 type="button"
-                className="px-4 py-2 bg-gray-300 rounded hover:bg-gray-400"
-                onClick={() => setEditing(false)}
+                disabled={saving}
+                className="px-6 py-2.5 bg-gray-100 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-200 transition cursor-pointer"
+                onClick={handleCancel}
               >
                 Cancel
               </button>

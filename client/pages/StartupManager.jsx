@@ -1,25 +1,30 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Camera, Plus, Trash2, UserMinus } from 'lucide-react';
 import { authFetch } from '../utils/authFetch.js';
 import { useUser } from './UserContext.jsx';
+import { invalidateCache } from '../utils/dataCache.js';
 import { toast } from 'react-toastify';
-const BASE_URL = import.meta.env.VITE_API_URL
 import { sanitizeInput } from '../utils/sanitizeInput.js';
+import SmartImage from '../components/SmartImage.jsx';
+import { FormSkeleton } from '../components/Skeletons.jsx';
 
 const StartupManager = () => {
-  const [form, setForm] = useState({ name: '', desc: '', status: 'active', teamRoles: '', photo: 'default.jpg' });
+  const [form, setForm] = useState({
+    name: '',
+    desc: '',
+    status: 'active',
+    teamRoles: '',
+    photo: '',
+  });
   const [photoFile, setPhotoFile] = useState(null);
   const [preview, setPreview] = useState('');
   const [team, setTeam] = useState([]);
   const [newRole, setNewRole] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const fileRef = useRef(null);
-  const { user, refreshUser } = useUser();
-  const [submit, setSubmit ]=  useState(false);
-  const quote = '"Every startup begins with a dream, let yours fly."';
+  const { user, refreshUser, isInitialLoading } = useUser();
 
- 
-  // Load startup data if editing
   useEffect(() => {
-    
     if (user?.startupId) {
       const startup = user.startupId;
       setForm({
@@ -27,283 +32,425 @@ const StartupManager = () => {
         desc: startup.desc || '',
         status: startup.status || 'active',
         teamRoles: '',
-        photo: startup.photo || 'default_startup.jpg'
+        photo: startup.photo || '',
       });
       setTeam(startup.teamId?.roles || []);
     }
   }, [user]);
 
+  useEffect(() => {
+    return () => {
+      if (preview && preview.startsWith('blob:')) {
+        URL.revokeObjectURL(preview);
+      }
+    };
+  }, [preview]);
+
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setForm(prev => ({ ...prev, [name]: sanitizeInput(value) }));
+    setForm((prev) => ({ ...prev, [name]: sanitizeInput(value) }));
   };
 
   const handleUpload = async () => {
     if (!photoFile) return null;
     const formData = new FormData();
     formData.append('file', photoFile);
-    const res = await authFetch('/api/upload', { method: 'POST', body: formData });
-    if (res.ok) {
-      const data = await res.json();
-      return data.filename;
+    const res = await authFetch('/api/upload?folder=startup_pics', {
+      method: 'POST',
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.message || 'Image upload failed');
     }
-    return null;
+    return data.url || data.filename;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setSubmit(true);
-    const newFilename = await handleUpload();
-    console.log(newFilename)
-    const photoToUse = newFilename || form.photo || 'default.jpg';
+    if (submitting) return;
+    setSubmitting(true);
 
-    const payload = {
-      name: sanitizeInput(form.name),
-      desc: sanitizeInput(form.desc),
-      status: sanitizeInput(form.status),
-      photo: sanitizeInput(photoToUse),
-    };
+    try {
+      const uploadedUrl = await handleUpload();
+      const photoToUse = uploadedUrl || form.photo || '';
 
-    // Include teamRoles only if creating for the first time
-    if (!user?.startupId && form.teamRoles) {
-      payload.teamRoles = sanitizeInput(form.teamRoles);
-    }
+      const payload = {
+        name: sanitizeInput(form.name),
+        desc: sanitizeInput(form.desc),
+        status: sanitizeInput(form.status),
+        photo: photoToUse,
+      };
 
-    const method = user?.startupId ? 'PATCH' : 'POST';
-    const url = user?.startupId
-      ? `/api/startup/${user.startupId._id}`
-      : '/api/startup/create';
+      if (!user?.startupId && form.teamRoles) {
+        payload.teamRoles = sanitizeInput(form.teamRoles);
+      }
 
-    const res = await authFetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+      const method = user?.startupId ? 'PATCH' : 'POST';
+      const url = user?.startupId
+        ? `/api/startup/${user.startupId._id}`
+        : '/api/startup/create';
 
-    if (res.ok) {
-      const data = await res.json();
+      const res = await authFetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        throw new Error('Failed to save startup');
+      }
+
+      setForm((prev) => ({ ...prev, photo: photoToUse }));
+      setPhotoFile(null);
+      setPreview('');
+      invalidateCache('startups:');
       await refreshUser();
-      setSubmit(false);
       toast.success(user?.startupId ? 'Startup updated!' : 'Startup created!');
-      setForm({ ...form, photo: photoToUse });
-      if (!user?.startupId) await refreshUser();  //window.location.reload();
+    } catch (err) {
+      toast.error(err.message || 'Something went wrong');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleAddRole = async () => {
-    if (!newRole || !user?.startupId) return;
-    const res = await authFetch('/api/startup/add-role', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ startupId: user.startupId._id, roleName: sanitizeInput(newRole) }),
-    });
-    if (res.ok) {
-      const newData = await res.json();
-      setTeam(prev => [...prev, newData.role]);
-      setNewRole('');
-      await refreshUser();
-      toast.success('Role added');
+    const trimmed = sanitizeInput(newRole.trim());
+    if (!trimmed || !user?.startupId) return;
+    try {
+      const res = await authFetch('/api/startup/add-role', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startupId: user.startupId._id,
+          roleName: trimmed,
+        }),
+      });
+      if (res.ok) {
+        const newData = await res.json();
+        if (newData.role) {
+          setTeam((prev) => [...prev, newData.role]);
+        }
+        setNewRole('');
+        invalidateCache('startups:');
+        refreshUser();
+        toast.success('Role added');
+      }
+    } catch {
+      toast.error('Failed to add role');
     }
   };
 
   const handleRemoveRole = async (roleId) => {
-    const res = await authFetch('/api/startup/remove-role', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ startupId: user?.startupId?._id, roleId }),
-    });
-    if (res.ok) {
-      setTeam(prev => prev.filter(role => role._id !== roleId));
-     refreshUser();
-      toast.success('Role removed successfully');
+    // Optimistically remove from state first for zero delay
+    const prevTeam = team;
+    setTeam((prev) => prev.filter((role) => role._id !== roleId));
+
+    try {
+      const res = await authFetch('/api/startup/remove-role', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startupId: user?.startupId?._id, roleId }),
+      });
+      if (!res.ok) {
+        setTeam(prevTeam);
+        toast.error('Failed to remove role');
+        return;
+      }
+      invalidateCache('startups:');
+      refreshUser();
+      toast.success('Role removed');
+    } catch {
+      setTeam(prevTeam);
+      toast.error('Failed to remove role');
     }
   };
 
   const handleUnassignRole = async (roleId) => {
-    const res = await authFetch('/api/startup/unassign-role', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ startupId: user?.startupId._id, roleId }),
-    });
-    if (res.ok) {
-      setTeam(prev => prev.map(role => role._id === roleId ? { ...role, assignedTo: null } : role));
-      toast.success('Role unassigned successfully');
+    const prevTeam = team;
+    setTeam((prev) =>
+      prev.map((role) =>
+        role._id === roleId ? { ...role, assignedTo: null } : role
+      )
+    );
+
+    try {
+      const res = await authFetch('/api/startup/unassign-role', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startupId: user?.startupId?._id, roleId }),
+      });
+      if (!res.ok) {
+        setTeam(prevTeam);
+        toast.error('Failed to unassign role');
+        return;
+      }
+      invalidateCache('startups:');
+      toast.success('Role unassigned');
+    } catch {
+      setTeam(prevTeam);
+      toast.error('Failed to unassign role');
     }
   };
 
   const handleDelete = async () => {
-    if (!confirm("Are you sure you want to delete this startup?")) return;
+    if (!window.confirm('Are you sure you want to delete this startup?')) return;
     const res = await authFetch(`/api/startup/${user?.startupId._id}`, {
       method: 'DELETE',
     });
     if (res.ok) {
-      toast.success('Startup deleted successfully');
-      //window.location.reload();
+      toast.success('Startup deleted');
+      invalidateCache('startups:');
       await refreshUser();
     }
   };
-   if(user?.designation!== 'Founder') {
-    return <div className="p-4 text-red-600">Access Denied</div>;
+
+  if (isInitialLoading && !user) return <FormSkeleton />;
+
+  if (user?.designation !== 'Founder') {
+    return (
+      <div className="p-6 bg-white rounded-2xl border border-red-100 text-red-600 text-center font-medium">
+        Access Denied — Founder workspace only.
+      </div>
+    );
   }
 
   return (
-    <div className="p-6 md:w-[75vw] h-full mx-auto bg-white shadow rounded text-gray-600">
-      <h1 className="text-2xl font-bold text-pink-700 mb-4">Startup Manager</h1>
-      <blockquote className="italic text-center text-blue-600 mb-4">{quote}</blockquote>
-
-      <form onSubmit={handleSubmit} className="space-y-4" encType="multipart/form-data">
-        <div className="flex flex-col md:flex-row items-start gap-4">
-          <div className="relative">
-            <img
-              src={preview || `${BASE_URL}/api/upload/startup_pics/${form.photo || 'default_startup.jpg'}`}
-              onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/startup_pics/default_startup.jpg`; }}
-              alt="Startup"
-              className="w-24 h-24 object-cover rounded-full border border-gray-400"
-            />
+    <div className="space-y-6 fade-in">
+      <div className="p-5 sm:p-7 bg-white shadow-sm border border-gray-100 rounded-2xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Startup Manager</h1>
+            <p className="text-sm text-gray-500">
+              &ldquo;Every startup begins with a dream — build and share yours.&rdquo;
+            </p>
+          </div>
+          {user?.startupId && (
             <button
-              type="button"
-              className="absolute bottom-0 right-0 text-xs bg-pink-600 text-white px-2 py-1 rounded"
-              onClick={() => fileRef.current.click()}>
-              Change
-            </button>
-            <input
-              type="file"
-              className="hidden"
-              ref={fileRef}
-              onChange={(e) => {
-                setPhotoFile(e.target.files[0]);
-                setPreview(URL.createObjectURL(e.target.files[0]));
-              }}
-            />
-          </div>
-
-          <div className="flex-1 space-y-3">
-            <input
-              name="name"
-              placeholder="Startup Name"
-              value={form.name}
-              onChange={handleChange}
-              className="w-full border border-gray-400 p-2 rounded"
-              required
-            />
-            <textarea
-              name="desc"
-              placeholder="Short Description"
-              value={form.desc}
-              onChange={handleChange}
-              className="w-full border border-gray-400 p-2 rounded"
-              required
-            />
-            {!user?.startupId && (
-              <input
-                name="teamRoles"
-                placeholder="Enter role names separated by commas"
-                value={form.teamRoles}
-                onChange={handleChange}
-                className="w-full border border-gray-400 p-2 rounded"
-                required
-              />
-            )}
-            <select
-              name="status"
-              value={form.status}
-              onChange={handleChange}
-              className="w-full border border-gray-400 p-2 rounded"
+              onClick={handleDelete}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 text-red-600 hover:bg-red-100 text-xs font-semibold transition cursor-pointer self-start"
             >
-              <option value="active">Active</option>
-              <option value="closed">Closed</option>
-              <option value="on-hold">On Hold</option>
-            </select>
-          </div>
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete Startup
+            </button>
+          )}
         </div>
 
-        <button type="submit" className="bg-pink-600 text-white px-4 py-2 rounded hover:bg-pink-700" disabled={submit}>
-          {user?.startupId ? 'Update Startup' : 'Create Startup'}
-        </button>
-      </form>
-
-      {/* Roles Section */}
-      {user?.startupId && (
-        <>
-          <div className="mt-6">
-            <h3 className="text-md font-semibold text-gray-700 mb-1">Add Role</h3>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={newRole}
-                onChange={(e) => setNewRole(e.target.value)}
-                className="border border-gray-400 p-2 rounded w-full"
-                placeholder="Enter role name"
-              />
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <div className="flex flex-col md:flex-row items-center md:items-start gap-6">
+            {/* Startup Image Upload */}
+            <div className="relative shrink-0">
+              {preview ? (
+                <img
+                  src={preview}
+                  alt="Startup preview"
+                  className="w-28 h-28 object-cover rounded-2xl border-2 border-pink-400 shadow-sm"
+                />
+              ) : (
+                <SmartImage
+                  src={form.photo}
+                  folder="startup_pics"
+                  transform="w-300,h-300,c-maintain_ratio,f-auto,q-85"
+                  alt="Startup"
+                  className="w-28 h-28 object-cover rounded-2xl border border-gray-200"
+                  wrapperClassName="w-28 h-28 rounded-2xl"
+                />
+              )}
               <button
                 type="button"
-                onClick={handleAddRole}
-                className="bg-blue-600 text-white px-3 py-2 rounded hover:bg-blue-700"
+                className="absolute -bottom-2 -right-2 inline-flex items-center gap-1 text-xs font-semibold bg-gradient-to-r from-pink-600 to-violet-600 text-white px-2.5 py-1.5 rounded-xl shadow-md hover:opacity-95 transition cursor-pointer"
+                onClick={() => fileRef.current?.click()}
               >
-                Add
+                <Camera className="w-3.5 h-3.5" />
+                Change
               </button>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                ref={fileRef}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (preview && preview.startsWith('blob:')) {
+                    URL.revokeObjectURL(preview);
+                  }
+                  setPhotoFile(file);
+                  setPreview(URL.createObjectURL(file));
+                }}
+              />
+            </div>
+
+            <div className="flex-1 w-full space-y-3.5">
+              <input
+                name="name"
+                placeholder="Startup Name"
+                value={form.name}
+                onChange={handleChange}
+                className="w-full border border-gray-200 px-3.5 py-2.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
+                required
+              />
+              <textarea
+                name="desc"
+                rows={3}
+                placeholder="Short description about your venture, mission, and product..."
+                value={form.desc}
+                onChange={handleChange}
+                className="w-full border border-gray-200 px-3.5 py-2.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 resize-none"
+                required
+              />
+              {!user?.startupId && (
+                <input
+                  name="teamRoles"
+                  placeholder="Initial open roles (comma separated, e.g. Frontend Dev, Designer)"
+                  value={form.teamRoles}
+                  onChange={handleChange}
+                  className="w-full border border-gray-200 px-3.5 py-2.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
+                  required
+                />
+              )}
+              <select
+                name="status"
+                value={form.status}
+                onChange={handleChange}
+                className="w-full border border-gray-200 px-3.5 py-2.5 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500"
+              >
+                <option value="active">Active</option>
+                <option value="closed">Closed</option>
+                <option value="on-hold">On Hold</option>
+              </select>
             </div>
           </div>
 
-          <div className="mt-6 bg-white shadow-md rounded-lg p-4">
-            <h2 className="text-lg font-semibold text-pink-700 mb-4">Team Roles</h2>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="bg-gradient-to-r from-pink-600 to-violet-600 text-white px-6 py-2.5 rounded-xl font-semibold text-sm shadow-sm hover:opacity-95 transition disabled:opacity-60 cursor-pointer"
+          >
+            {submitting
+              ? 'Saving...'
+              : user?.startupId
+              ? 'Update Startup'
+              : 'Create Startup'}
+          </button>
+        </form>
+      </div>
+
+      {/* Team Roles & Investors */}
+      {user?.startupId && (
+        <>
+          <div className="bg-white shadow-sm border border-gray-100 rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h2 className="text-lg font-bold text-gray-900">Team Roles</h2>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <input
+                  type="text"
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddRole())}
+                  className="flex-1 sm:w-56 border border-gray-200 px-3 py-2 rounded-xl text-sm focus:outline-none focus:border-pink-500"
+                  placeholder="Add new role..."
+                />
+                <button
+                  type="button"
+                  onClick={handleAddRole}
+                  className="inline-flex items-center gap-1 bg-violet-600 hover:bg-violet-700 text-white px-3.5 py-2 rounded-xl text-sm font-semibold transition cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add
+                </button>
+              </div>
+            </div>
+
             {team.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {team?.map((role) => (
-                  <div key={role?._id} className="border border-gray-300 rounded p-3 flex items-center justify-between">
-                    <div>
-                      <p className="text-gray-600 font-semibold">{role?.roleName}</p>
-                      <button onClick={() => handleRemoveRole(role?._id)} className="text-sm text-red-500 p-1">Remove role</button>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {team.map((role) => (
+                  <div
+                    key={role?._id}
+                    className="border border-gray-100 bg-slate-50/70 rounded-xl p-4 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-gray-900 font-semibold truncate">
+                        {role?.roleName}
+                      </p>
                       {role?.assignedTo ? (
-                        <p className="text-sm text-gray-600">
-                          Assigned to: <span className="font-medium text-blue-600">{role?.assignedTo?.name} ({role?.assignedTo?.designation})</span>
-                          <button><span className="text-xs text-red-500 ml-2 cursor-pointer"
-                            onClick={() => handleUnassignRole(role?._id)}>Unassign</span></button>
-                        </p>
+                        <div className="text-xs text-gray-600">
+                          Assigned to{' '}
+                          <span className="font-semibold text-violet-700">
+                            {role.assignedTo.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleUnassignRole(role._id)}
+                            className="ml-2 inline-flex items-center gap-0.5 text-amber-600 hover:text-amber-800 font-medium cursor-pointer"
+                          >
+                            <UserMinus className="w-3 h-3" /> Unassign
+                          </button>
+                        </div>
                       ) : (
-                        <p className="text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded inline-block mt-1">
-                          Open for assignment
-                        </p>
+                        <span className="inline-block text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
+                          Open role
+                        </span>
                       )}
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRole(role._id)}
+                          className="text-xs text-red-500 hover:text-red-700 font-medium cursor-pointer"
+                        >
+                          Remove role
+                        </button>
+                      </div>
                     </div>
-                    {role?.assignedTo?.photo && (
-                      <img src={`${BASE_URL}/api/upload/profile_pics/${role?.assignedTo?.photo}`}
-                        alt="Assigned User" className="w-10 h-10 rounded-full object-cover" />
+                    {role?.assignedTo && (
+                      <SmartImage
+                        src={role.assignedTo.photo}
+                        folder="profile_pics"
+                        transform="w-80,h-80,fo-face,c-maintain_ratio,f-auto,q-80"
+                        alt={role.assignedTo.name}
+                        className="w-10 h-10 rounded-full object-cover"
+                        wrapperClassName="w-10 h-10 rounded-full shrink-0"
+                      />
                     )}
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-gray-500">No roles defined yet.</p>
+              <p className="text-gray-400 text-sm italic">No roles defined yet.</p>
             )}
           </div>
 
-<section className='mt-6 bg-white shadow-md rounded-lg p-4'>
-<h2 className="text-lg font-semibold text-pink-700 mb-4">Investors</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-               
-  {user?.startupId?.investors?.length > 0 ? (
-    user.startupId.investors.map((inv, i) => (
-      <div
-        key={i}
-        className="bg-white shadow-md rounded-xl p-4 border border-gray-300 text-gray-700"
-      >
-        <h3 className="text-lg font-semibold mb-1">{inv.name}</h3>
-        <p className="text-sm text-gray-600">Email: {inv.email}</p>
-        <p className="text-sm text-gray-600">username: @{inv.username}</p>
-      </div>
-    ))
-  ) : (
-    <p className="text-gray-500">No investors added yet.</p>
-  )}
-</div>
-</section>
-          <button
-            onClick={handleDelete}
-            className="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700 mt-4"
-          >
-            Delete Startup
-          </button>
+          <section className="bg-white shadow-sm border border-gray-100 rounded-2xl p-5 sm:p-6">
+            <h2 className="text-lg font-bold text-gray-900 mb-4">Investors</h2>
+            {user?.startupId?.investors?.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {user.startupId.investors.map((inv, i) => (
+                  <div
+                    key={inv._id || i}
+                    className="bg-slate-50 rounded-xl p-4 border border-gray-100 flex items-center gap-3"
+                  >
+                    <SmartImage
+                      src={inv.photo}
+                      folder="profile_pics"
+                      transform="w-80,h-80,fo-face,c-maintain_ratio,f-auto,q-80"
+                      alt={inv.name}
+                      className="w-10 h-10 rounded-full object-cover"
+                      wrapperClassName="w-10 h-10 rounded-full shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-gray-900 truncate">
+                        {inv.name}
+                      </h3>
+                      <p className="text-xs text-pink-600 truncate">@{inv.username}</p>
+                      <p className="text-xs text-gray-500 truncate">{inv.email}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-gray-400 text-sm italic">No investors connected yet.</p>
+            )}
+          </section>
         </>
       )}
     </div>

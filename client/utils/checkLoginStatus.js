@@ -1,16 +1,26 @@
 import { authFetch } from './authFetch';
-const BASE_URL = import.meta.env.VITE_API_URL
+import { fetchWithCache, invalidateCache } from './dataCache';
 
-export async function checkLoginStatus() {
+const AUTH_CACHE_KEY = 'auth:status';
 
-  /*const refreshPromise = await fetch(`${BASE_URL}/api/auth/refresh-token`, {
-        method: 'POST',
-        credentials: 'include',
-      }); */
-  let res = await fetch(`${BASE_URL}/api/auth/login-status`, { method: 'GET', credentials:"include"});
-  if (res.ok) {
-    const data = await res.json(); 
-    return data.loggedIn;
+export async function checkLoginStatus(force = false) {
+  try {
+    const loggedIn = await fetchWithCache(
+      AUTH_CACHE_KEY,
+      async () => {
+        const res = await authFetch('/api/auth/login-status', { method: 'GET' });
+        if (!res.ok) return false;
+        const data = await res.json();
+        return Boolean(data?.loggedIn);
+      },
+      { ttl: 60 * 1000, force, persist: true }
+    );
+    return loggedIn;
+  } catch {
+    return false;
   }
-  return false;
-} 
+}
+
+export function clearLoginStatusCache() {
+  invalidateCache(AUTH_CACHE_KEY);
+}

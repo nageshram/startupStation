@@ -1,17 +1,20 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Bell, LogOut, Search } from 'lucide-react';
+import { Bell, LogOut, Menu, Framer } from 'lucide-react';
 import { authFetch } from '../utils/authFetch';
-const BASE_URL = import.meta.env.VITE_API_URL
+import { clearAllCache } from '../utils/dataCache';
+import SmartImage from './SmartImage';
+
+const BASE_URL = import.meta.env.VITE_API_URL;
 
 const Navbar = ({ user, notifications = [], setErrors, setNotifications, toggleSidebar }) => {
- // const [search, setSearch] = useState('');
-  //const [notifications, setNotifications] = useState(notification || []);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
   const currentPath = location.pathname;
+
+  const unreadCount = notifications.filter((n) => !n.seen).length;
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -25,150 +28,155 @@ const Navbar = ({ user, notifications = [], setErrors, setNotifications, toggleS
 
   const handleLogout = async () => {
     try {
-      await fetch(`${BASE_URL}/api/auth/logout`, { method: 'POST', credentials: 'include' });
-      
-      navigate('/login');
-      document.location.reload();
-    } catch (err) {
-      setErrors('Logout failed');
-    }
-  };
-  const markAllAsSeen = async () => {
-    try {
-      await authFetch('/api/notifications/seen', {
-        method: 'PUT',
+      await fetch(`${BASE_URL}/api/auth/logout`, {
+        method: 'POST',
         credentials: 'include',
       });
-      setNotifications((prev) => prev.map((n) => ({ ...n, seen: true })));
-    } catch (err) {
-      setErrors && setErrors('Failed to mark notifications as seen');
+      clearAllCache();
+      navigate('/login', { replace: true });
+    } catch {
+      setErrors?.('Logout failed');
+    }
+  };
+
+  const markAllAsSeen = async () => {
+    try {
+      setNotifications?.((prev) =>
+        Array.isArray(prev) ? prev.map((n) => ({ ...n, seen: true })) : []
+      );
+      await authFetch('/api/notifications/seen', { method: 'PUT' });
+    } catch {
+      setErrors?.('Failed to mark notifications as seen');
     }
   };
 
   const clearNotifications = async () => {
-    try {   
-          const res = await authFetch('/api/notifications/clear', {
-        method: 'DELETE'});
+    try {
+      const res = await authFetch('/api/notifications/clear', { method: 'DELETE' });
       if (res.ok) {
-        console.log("Notifications cleared successfully");
-        //setNotifications([]);
+        setNotifications?.([]);
       }
-
+    } catch {
+      setErrors?.('Failed to clear notifications');
     }
-   catch(arr){
-    console.error('Failed to clear notifications', arr);
-    setErrors && setErrors('Failed to clear notifications');
-   }
-  }
+  };
 
   useEffect(() => {
-    if (dropdownOpen && notifications.length > 0) {
-  
-     setTimeout(()=>{ markAllAsSeen(); clearNotifications(); },10000); 
+    if (dropdownOpen && unreadCount > 0) {
+      const timer = setTimeout(() => {
+        markAllAsSeen();
+        clearNotifications();
+      }, 6000);
+      return () => clearTimeout(timer);
     }
-    // eslint-disable-next-line
-  }, [dropdownOpen]);
+  }, [dropdownOpen, unreadCount]);
 
   return (
-    <header className="flex justify-between items-center px-4 py-2 bg-white shadow-md z-20 relative top-0 left-0 right-0">
-     
-     { currentPath.includes('dashboard') && (
-       <button
-        onClick={toggleSidebar}
-        className="sm:hidden text-gray-700 focus:outline-none"
-        aria-label="Toggle sidebar"
-      >
-        <svg
-          className="w-6 h-6"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
-          viewBox="0 0 24 24"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M4 6h16M4 12h16M4 18h16"
-          />
-        </svg>
-      </button>
-     )}
-     
-      <div
-        className="text-pink-700 md:font-extrabold font-bold  text-xl cursor-pointer"
-        onClick={() => navigate('/')}
-      >
-        Startup Stn.
-      </div>
-      
+    <header className="sticky top-0 z-30 flex justify-between items-center px-4 sm:px-6 py-2.5 bg-white/95 backdrop-blur-md border-b border-gray-200/80 shadow-xs">
+      <div className="flex items-center gap-3">
+        {currentPath.includes('dashboard') && (
+          <button
+            onClick={toggleSidebar}
+            className="sm:hidden text-gray-700 p-1.5 rounded-lg hover:bg-gray-100 transition cursor-pointer"
+            aria-label="Toggle sidebar"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
 
-      <div className="flex items-center gap-4">
+        <button
+          type="button"
+          className="flex items-center gap-2 cursor-pointer"
+          onClick={() => navigate('/')}
+        >
+          <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-pink-600 to-violet-600 flex items-center justify-center text-white shadow-sm">
+            <Framer className="w-4 h-4" />
+          </span>
+          <span className="text-gray-900 font-extrabold text-lg sm:text-xl tracking-tight">
+            Startup Stn.
+          </span>
+        </button>
+      </div>
+
+      <div className="flex items-center gap-2 sm:gap-3">
+        {/* Notifications */}
         <div className="relative" ref={dropdownRef}>
           <button
-            onClick={() => setDropdownOpen(!dropdownOpen)}
-            className="relative items-center justify-center p-2 rounded-full hover:bg-gray-100 focus:outline-none"
+            onClick={() => setDropdownOpen((prev) => !prev)}
+            className="relative p-2 rounded-full hover:bg-gray-100 transition cursor-pointer"
+            aria-label="Notifications"
           >
-            <Bell className="text-pink-700 hover:text-pink-900" />
-            {notifications.length > 0 && (
-              <span className="absolute -top-1 -right-1 text-xs bg-red-600 text-white px-1 rounded-full">
-                {notifications.filter(n => !n.seen).length}
+            <Bell className="w-5 h-5 text-gray-700 hover:text-pink-600 transition" />
+            {unreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 text-[10px] font-bold bg-pink-600 text-white rounded-full flex items-center justify-center">
+                {unreadCount}
               </span>
             )}
           </button>
 
           {dropdownOpen && (
-            <div className="absolute right-0 mt-2 w-64 bg-white shadow-lg rounded-lg p-2 z-50">
-              <h4 className="font-bold text-gray-700 mb-2">Notifications</h4>
-              <div className="max-h-60 overflow-y-auto space-y-2">
-                {notifications.length > 0 ? (
-                  notifications.filter(n => !n.seen).map((note, i) => (
-                    <div
-                      key={note._id}
-                      className="text-sm text-gray-600 border-b py-1 last:border-none overflow-ellipsis"
-                    >
-                      {note.message}
-                    </div>
-                  ))
+            <div className="absolute right-0 mt-2 w-72 sm:w-80 bg-white shadow-xl border border-gray-100 rounded-2xl p-3 z-50 fade-in">
+              <div className="flex items-center justify-between mb-2 px-1">
+                <h4 className="font-bold text-gray-800 text-sm">Notifications</h4>
+                {unreadCount > 0 && (
+                  <button
+                    onClick={() => {
+                      markAllAsSeen();
+                      clearNotifications();
+                    }}
+                    className="text-xs text-violet-600 hover:text-pink-600 font-medium cursor-pointer"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              <div className="max-h-64 overflow-y-auto space-y-1.5">
+                {notifications.filter((n) => !n.seen).length > 0 ? (
+                  notifications
+                    .filter((n) => !n.seen)
+                    .map((note, idx) => (
+                      <div
+                        key={note._id || idx}
+                        className="text-xs sm:text-sm text-gray-700 bg-violet-50/60 border border-violet-100 rounded-xl px-3 py-2"
+                      >
+                        {note.message}
+                      </div>
+                    ))
                 ) : (
-                  <p className="text-gray-400 italic text-sm">No new notifications</p>
+                  <p className="text-gray-400 italic text-sm py-4 text-center">
+                    You&apos;re all caught up!
+                  </p>
                 )}
               </div>
             </div>
           )}
         </div>
 
-       { currentPath === '/home' ? (  <button 
-          onClick={() => { navigate('/dashboard') } }
-          className="text-gray-700 hover:text-pink-700 font-semibold flex items-center gap-1"
+        {/* Navigation pill */}
+        <button
+          onClick={() => navigate(currentPath === '/home' ? '/dashboard' : '/home')}
+          className="flex items-center gap-2 pl-1 pr-3 py-1 rounded-full border border-gray-200 hover:border-pink-300 hover:bg-pink-50/50 transition cursor-pointer"
         >
-           
-          <img
-                    src={  `${BASE_URL}/api/upload/profile_pics/`+ user?.photo || "/default.jpg"} onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/profile_pics/default.jpg`; }}
-                    alt="Founder"
-                    className="w-5 h-5 rounded-full object-cover border"
-                  /> 
-                  <span className="hidden sm:block">Dashboard</span>
-        </button> 
-       ):( 
-        <button 
-          onClick={() =>{ navigate('/home');  }}
-          className="text-gray-700 hover:text-pink-700 font-semibold flex items-center gap-1"
-        >  
-          <img
- src={  `${BASE_URL}/api/upload/profile_pics/`+ user?.photo || "/default.jpg"} onError={e => { e.target.onerror = null; e.target.src = `${BASE_URL}/api/upload/profile_pics/default.jpg`; }}
-                    alt="Founder"
-                    className="w-5 h-5 rounded-full object-cover border"
-                  /> 
-                  <span className="hidden sm:block">Home</span>
+          <SmartImage
+            src={user?.photo}
+            folder="profile_pics"
+            transform="w-80,h-80,fo-face,c-maintain_ratio,f-auto,q-80"
+            alt={user?.name || 'User'}
+            className="w-7 h-7 rounded-full object-cover"
+            wrapperClassName="w-7 h-7 rounded-full shrink-0"
+          />
+          <span className="hidden sm:inline text-sm font-semibold text-gray-700">
+            {currentPath === '/home' ? 'Dashboard' : 'Home'}
+          </span>
         </button>
-       )}
-
 
         <button
           onClick={handleLogout}
-          className="text-gray-600 hover:text-red-600"
+          className="p-2 rounded-full text-gray-500 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+          title="Logout"
+          aria-label="Logout"
         >
-          <LogOut size={20} />
+          <LogOut className="w-5 h-5" />
         </button>
       </div>
     </header>
