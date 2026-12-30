@@ -6,7 +6,7 @@ import { toast } from 'react-toastify';
 import { useUser } from './UserContext.jsx';
 import { UserGridSkeleton } from '../components/Skeletons.jsx';
 import SmartImage from '../components/SmartImage.jsx';
-
+// updated version
 const PAGE_SIZE = 6;
 
 const AllStartups = () => {
@@ -131,11 +131,10 @@ const AllStartups = () => {
             <button
               key={i + 1}
               onClick={() => setCurrentPage(i + 1)}
-              className={`px-3.5 py-1.5 text-sm font-medium rounded-xl border transition cursor-pointer ${
-                currentPage === i + 1
+              className={`px-3.5 py-1.5 text-sm font-medium rounded-xl border transition cursor-pointer ${currentPage === i + 1
                   ? 'bg-gradient-to-r from-pink-600 to-violet-600 text-white border-transparent'
                   : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
-              }`}
+                }`}
             >
               {i + 1}
             </button>
