@@ -6,9 +6,8 @@ export const getUserNotifications = async (req, res) => {
 };
 
 export const markAsSeen = async (req, res) => {
-  const { id } = req.user.id;
-  await Notification.findByIdAndUpdate(id, { seen: true });
-  res.json({ message: 'Notification marked as seen' });
+  await Notification.updateMany({ user: req.user.id, seen: false }, { $set: { seen: true } });
+  res.json({ message: 'Notifications marked as seen' });
 };
 
 export const clearAllNotifications = async (req, res) => {

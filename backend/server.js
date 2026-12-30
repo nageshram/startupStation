@@ -1,5 +1,5 @@
+import 'dotenv/config';
 import express from 'express';
-import dotenv from 'dotenv';
 import { connectDB } from './config/db.js';
 import uploadRoutes from './routes/uploadRoutes1.js';
 import userRoutes from './routes/userRoutes.js';
@@ -21,7 +21,7 @@ import cors from 'cors'
 import path from 'path';
 import { dirname } from 'path';
 import { fileURLToPath } from 'url';
-import cookieParser  from 'cookie-parser'
+import cookieParser from 'cookie-parser'
 import analyticsRoutes from './routes/analyticsRoutes.js'
 import mongoose from 'mongoose';
 
@@ -31,19 +31,17 @@ const __dirname = dirname(__filename);
 
 const app = express();
 
-dotenv.config();
-
 const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-  origin:process.env.ORIGIN_URL,
-  credentials:true
+    origin: true, // TODO: restore process.env.ORIGIN_URL after testing
+    credentials: true
   }
 });
 app.use(cors({
-  origin:process.env.ORIGIN_URL,
-  credentials:true,
+  origin: true, // TODO: restore process.env.ORIGIN_URL after testing
+  credentials: true,
 }));
 
 app.use(cookieParser())
@@ -61,7 +59,7 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/search', searchRoute);
-app.use('/api/contactadmin', contactAdminRoute );
+app.use('/api/contactadmin', contactAdminRoute);
 app.use('/api/suggestions', suggestionRoutes);
 app.use('/api/analytics', analyticsRoutes);
 
@@ -70,17 +68,25 @@ initSocketServer(io);         // Messages
 initNotificationSocket(io);  //  Notifications
 
 
-app.get("/", (req, res)=>{
-    res.send("Server is ready");
+app.get("/api/health", (req, res) => {
+  res.status(200).json({
+    status: "ok",
+    uptime: Math.floor(process.uptime()),
+    db: mongoose.connection.readyState === 1 ? "connected" : "connecting",
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get("/", (req, res) => {
+  res.status(200).send("Server is ready");
 });
 
 
 
 //console.log(process.env.MONGO_URI);
 const port = process.env.PORT || 5000;
-server.listen(port,()=>
-{ 
-  connectDB();  
-  console.log("Server is running at "+ port)
+server.listen(port, () => {
+  connectDB();
+  console.log("Server is running at " + port)
 })
 

@@ -3,8 +3,7 @@ import Startup from '../models/startup.js';
 import DevProfile from '../models/devprofile.js';
 
 export const suggestForFounder = async (req, res) => {
-  const username = req.user.username;
-  const startup = await Startup.findOne({ 'founderId.username': username });
+  const startup = await Startup.findOne({ founderId: req.user.id });
   if (!startup) return res.json({ devs: [], investors: [] });
 
   // Split startup openedRoles and desc into words for matching

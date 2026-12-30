@@ -1,4 +1,5 @@
 const BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const HEALTH_ENDPOINT = BASE_URL ? `${BASE_URL}/api/health` : '';
 
 // Threshold before assuming Render free-tier backend is spinning up from sleep
 const SLEEP_THRESHOLD_MS = 2800;
@@ -74,13 +75,16 @@ async function runWakePing() {
   const timeoutId = setTimeout(() => controller.abort(), PING_TIMEOUT_MS);
 
   try {
-    const res = await fetch(`${BASE_URL}/`, {
+    const res = await fetch(HEALTH_ENDPOINT, {
       method: 'GET',
       cache: 'no-store',
       signal: controller.signal,
     });
-    if (res) {
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
       markBackendAwake();
+    } else if (state.status === 'sleeping') {
+      pingTimer = setTimeout(runWakePing, PING_INTERVAL_MS);
     }
   } catch {
     if (state.status === 'sleeping') {
@@ -196,10 +200,13 @@ export async function trackBackendRequest(fetchFn) {
  * Silently pings the Render backend once when the app opens so it starts waking up immediately.
  */
 export function warmUpBackendOnce() {
-  if (initialPingDone || !BASE_URL) return;
+  if (initialPingDone || !HEALTH_ENDPOINT) return;
   initialPingDone = true;
   trackBackendRequest(() =>
-    fetch(`${BASE_URL}/`, { method: 'GET', cache: 'no-store' })
+    fetch(HEALTH_ENDPOINT, { method: 'GET', cache: 'no-store' }).then((res) => {
+      if (!res.ok) throw new Error(`Health check failed (${res.status})`);
+      return res;
+    })
   ).catch(() => {
     // Banner already handles waking state automatically
   });

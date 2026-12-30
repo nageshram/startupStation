@@ -12,9 +12,8 @@ const auth = async (req, res, next) => {
   try {
     const decoded = jwt.verify(accesstoken, process.env.JWT_SECRET);
     const user = await User.findById(decoded.id).select('-password');
-    if (!user)
-    {
-      res.status(400).json({message:"User Not found"});
+    if (!user) {
+      return res.status(401).json({ message: 'User Not found' });
     }
 
     req.user = user;
